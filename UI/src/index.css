@@ -20,6 +20,9 @@
   --audio:       #34d399;   /* emerald */
   --audio-dim:   #1a4034;
   --audio-glow:  rgba(52,211,153,.35);
+  --can-frames:  #ffc06a;
+  --can:         #44c4d6;
+  --can-dim:     #153e47;
 
   --av:          #fb923c;   /* orange */
   --av-dim:      #4a2510;
@@ -112,6 +115,9 @@
   --midi-glow:   rgba(112,65,198,.18);
   --audio:       #087a54;
   --audio-dim:   #def3e9;
+  --can-frames:  #925300;
+  --can:         #087986;
+  --can-dim:     #d8eff2;
   --audio-glow:  rgba(8,122,84,.18);
   --av:          #b65310;
   --av-dim:      #fcebdc;
@@ -191,6 +197,8 @@ html, body, #root {
 .edge-mqtt   { stroke: var(--mqtt)  !important; }
 .edge-udp    { stroke: var(--udp)   !important; }
 .edge-value  { stroke: var(--value) !important; }
+.edge-can-frames .react-flow__edge-path, .react-flow__edge-path.edge-can-frames { stroke: var(--can-frames) !important; }
+.edge-can-signal .react-flow__edge-path, .react-flow__edge-path.edge-can-signal { stroke: var(--can) !important; }
 /* v0.0.934 — a selected wire shows it (the colours above override
    ReactFlow's own selected stroke) */
 .react-flow__edge.selected .react-flow__edge-path {

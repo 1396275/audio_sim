@@ -1,0 +1,138 @@
+--- a/modules/juce_audio_devices/audio_io/juce_AudioIODevice.h
++++ b/modules/juce_audio_devices/audio_io/juce_AudioIODevice.h
+@@ -48,6 +48,16 @@
+         an integer holding the current value; otherwise, this will be nullptr.
+     */
+     const uint64_t* hostTimeNs = nullptr;
++
++    // Input position of the first frame delivered to this callback.
++    struct InputCapture
++    {
++        uint64_t deviceFrame = 0;
++        uint64_t qpc100ns = 0;
++        bool valid = false;
++        bool discontinuity = false;
++    };
++    InputCapture inputCapture {};
+ };
+ 
+ //==============================================================================
+--- a/modules/juce_audio_devices/native/juce_WASAPI_windows.cpp
++++ b/modules/juce_audio_devices/native/juce_WASAPI_windows.cpp
+@@ -129,7 +129,8 @@
+ enum
+ {
+     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY = 1,
+-    AUDCLNT_BUFFERFLAGS_SILENT = 2
++    AUDCLNT_BUFFERFLAGS_SILENT = 2,
++    AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR = 4
+ };
+ 
+ JUCE_IUNKNOWNCLASS (IPropertyStore, "886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")
+@@ -975,6 +976,7 @@
+ 
+         queue = SingleThreadedAbstractFifo (reservoirSize);
+         reservoir.setSize ((size_t) (queue.getSize() * bytesPerFrame), true);
++        capturePositions.resize ((size_t) queue.getSize());
+         xruns = 0;
+ 
+         if (! check (client->Start()))
+@@ -1007,7 +1009,8 @@
+         UINT32 numSamplesAvailable = 0;
+         DWORD flags = 0;
+ 
+-        while (check (captureClient->GetBuffer (&inputData, &numSamplesAvailable, &flags, nullptr, nullptr)) && numSamplesAvailable > 0)
++        UINT64 deviceFrame = 0, qpc100ns = 0;
++        while (check (captureClient->GetBuffer (&inputData, &numSamplesAvailable, &flags, &deviceFrame, &qpc100ns)) && numSamplesAvailable > 0)
+         {
+             if ((flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0)
+                 xruns++;
+@@ -1031,6 +1034,16 @@
+                 else
+                     memcpy (reservoirPtr, inputData + offset * bytesPerFrame, (size_t) samplesToDoBytes);
+ 
++                for (int i = 0; i < block.getLength(); ++i)
++                {
++                    const auto index = offset + i;
++                    capturePositions[(size_t) (block.getStart() + i)] = {
++                        deviceFrame + (uint64_t) index,
++                        qpc100ns + (uint64_t) (10000000.0 * index / sampleRate),
++                        (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0,
++                        index == 0 && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0
++                    };
++                }
+                 offset += block.getLength();
+             }
+ 
+@@ -1038,12 +1051,15 @@
+         }
+     }
+ 
+-    void copyBuffersFromReservoir (float* const* destBuffers, const int numDestBuffers, const int bufferSize)
+-    {
++    AudioIODeviceCallbackContext::InputCapture copyBuffersFromReservoir (float* const* destBuffers,
++                                                                          int numDestBuffers, int bufferSize)
++    {
++        AudioIODeviceCallbackContext::InputCapture timing;
+         if ((numChannels <= 0 && bufferSize == 0) || reservoir.isEmpty())
+-            return;
++            return timing;
+ 
+         auto offset = jmax (0, bufferSize - queue.getNumReadable());
++        timing.discontinuity = offset != 0;
+ 
+         if (offset > 0)
+             for (int i = 0; i < numDestBuffers; ++i)
+@@ -1058,12 +1074,26 @@
+                                            channelMaps.getUnchecked (i),
+                                            block.getLength());
+ 
++            for (int i = 0; i < block.getLength(); ++i)
++            {
++                const auto& sample = capturePositions[(size_t) (block.getStart() + i)];
++                const auto index = (uint64_t) (offset + i);
++                if (index == 0)
++                    timing = sample;
++                else
++                {
++                    timing.discontinuity |= sample.discontinuity || sample.deviceFrame != timing.deviceFrame + index;
++                    timing.valid &= sample.valid;
++                }
++            }
+             offset += block.getLength();
+         }
++        return timing;
+     }
+ 
+     ComSmartPtr<IAudioCaptureClient> captureClient;
+     MemoryBlock reservoir;
++    std::vector<AudioIODeviceCallbackContext::InputCapture> capturePositions;
+     SingleThreadedAbstractFifo queue;
+     int xruns = 0;
+ 
+@@ -1556,6 +1586,7 @@
+             if (! inputDeviceActive && ! outputDeviceActive)
+                 continue;
+ 
++            AudioIODeviceCallbackContext context;
+             if (inputDeviceActive)
+             {
+                 if (outputDevice == nullptr)
+@@ -1574,7 +1605,7 @@
+                         inputDevice->handleDeviceBuffer();
+                 }
+ 
+-                inputDevice->copyBuffersFromReservoir (ins.getArrayOfWritePointers(), numInputBuffers, bufferSize);
++                context.inputCapture = inputDevice->copyBuffersFromReservoir (ins.getArrayOfWritePointers(), numInputBuffers, bufferSize);
+             }
+ 
+             {
+@@ -1587,7 +1618,7 @@
+                                                                 outs.getArrayOfWritePointers(),
+                                                                 numOutputBuffers,
+                                                                 bufferSize,
+-                                                                {});
++                                                                context);
+                 }
+                 else
+                 {

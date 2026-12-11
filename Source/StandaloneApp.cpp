@@ -5,6 +5,7 @@
 #include "StandaloneApp.h"
 #include "SimulationDriver.h"
 #include "WindowPlacement.h"
+#include "CanWorkspace.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // StandaloneWindow
@@ -35,6 +36,7 @@ StandaloneWindow::StandaloneWindow()
     {
         bridge.pushToUI ("onStandaloneMode", "true");
         pushAudioSettingsToUI();
+        if (canWorkspace) canWorkspace->push (bridge, true);
     };
 
     bridge.onSetAudioEngineSettings = [this](double sr, int buf, bool mute)
@@ -55,6 +57,12 @@ StandaloneWindow::StandaloneWindow()
     opts.osxLibrarySubFolder = "Application Support";
     appProperties.setStorageParameters (opts);
 
+#if JUCE_WINDOWS
+    canWorkspace = std::make_unique<AudioSim::CanWorkspace> (*processor, appProperties.getUserSettings());
+    bridge.onCanAction = [this] (const juce::String& action, juce::var args) { canWorkspace->handle (action, std::move (args)); };
+    bridge.pushCanWorkspace = [this, &bridge] { canWorkspace->push (bridge); };
+#endif
+
     restoreWindowBounds();
     setVisible (true);
     restoreAudioSettings();
@@ -64,6 +72,14 @@ StandaloneWindow::~StandaloneWindow()
 {
     simulation->stop();
     simulation.reset();
+    if (canWorkspace)
+    {
+        auto& bridge = editor->getBridge();
+        bridge.onCanAction = {};
+        bridge.pushCanWorkspace = {};
+        canWorkspace->push (bridge);
+        canWorkspace.reset();
+    }
     clearContentComponent();
     if (editor)
     {

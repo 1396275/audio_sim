@@ -125,9 +125,37 @@ public:
         testGeneratorWidthRebuild();
         testIndependentBranchWidths();
         testFrequencyAnalysisObserver();
+        testAlgorithmOutputCapture();
     }
 
 private:
+    void testAlgorithmOutputCapture()
+    {
+        beginTest ("The recorder taps the selected algorithm port and channel in the compiled graph");
+        AudioRoutingFixture fixture;
+        const auto source = fixture.addFile (4);
+        const auto splitter = fixture.model.addNode (32, 100, 0).id;
+        fixture.model.setNodeSettings (splitter, R"({"widths":[2,2]})");
+        expect (fixture.connect (source, splitter).isNotEmpty());
+        fixture.rebuild();
+        AudioSim::AudioCaptureTap tap;
+        tap.start ({ splitter, 1, { 1 } });
+        juce::AudioBuffer<float> host (1, AudioRoutingFixture::frameSize);
+        host.clear();
+        juce::MidiBuffer midi;
+        fixture.graph.process (host, midi, &tap);
+        tap.stop();
+        AudioSim::AudioCaptureTap::Block block;
+        juce::AudioBuffer<float> output;
+        expect (tap.pop (block, output));
+        expectEquals (block.channels, 1);
+        expectEquals (block.frames, AudioRoutingFixture::frameSize);
+        expectEquals (block.rate, AudioRoutingFixture::sampleRate);
+        if (output.getNumChannels() > 0)
+            for (int i = 0; i < block.frames; ++i)
+                expectWithinAbsoluteError (output.getSample (0, i), AudioRoutingFixture::fileSample (3, i, 0.f), 0.000001f);
+    }
+
     void testFrequencyAnalysisObserver()
     {
         beginTest ("Frequency analysis is a saved input-only observer with full channel routing");

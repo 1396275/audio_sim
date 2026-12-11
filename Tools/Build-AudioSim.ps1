@@ -83,6 +83,7 @@ Write-Host "Configuring AudioSim (log: $configureLog)"
     "-DCMAKE_RC_COMPILER=$($resourceCompiler.FullName.Replace('\', '/'))" `
     "-DCMAKE_MT=$($manifestTool.FullName.Replace('\', '/'))" `
     "-DFETCHCONTENT_SOURCE_DIR_JUCE=$(Join-Path $dependencyRoot 'JUCE-8.0.12')" `
+    "-DFETCHCONTENT_SOURCE_DIR_DBCPPP=$(Join-Path $dependencyRoot 'dbcppp-3.2.6')" `
     "-DFETCHCONTENT_SOURCE_DIR_MOSQUITTO=$(Join-Path $dependencyRoot 'mosquitto-2.0.20')" `
     "-DFETCHCONTENT_SOURCE_DIR_PTHREADS4W=$(Join-Path $dependencyRoot 'pthreads4w-cmake')" `
     "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$packageRoot" "-DWebView2_root_dir=$webview" `
@@ -139,4 +140,5 @@ Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $tria
 Copy-Item -LiteralPath (Join-Path $dependencyRoot 'JUCE-8.0.12\LICENSE.md') -Destination (Join-Path $trialLicenses 'JUCE.txt') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'Pax\LICENSE') -Destination (Join-Path $trialLicenses 'Pax.txt') -Force
 Copy-Item -LiteralPath (Join-Path $dependencyRoot 'pthreads4w-cmake\LICENSE') -Destination (Join-Path $trialLicenses 'pthreads4w.txt') -Force
+Copy-Item -LiteralPath (Join-Path $dependencyRoot 'dbcppp-3.2.6\LICENSE') -Destination (Join-Path $trialLicenses 'dbcppp.txt') -Force
 Write-Host "AudioSim ready: $(Join-Path $trialRoot 'AudioSim.exe')"

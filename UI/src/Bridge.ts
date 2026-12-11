@@ -49,7 +49,7 @@ export interface RawNode {
 export interface RawPort {
   id: string;
   label: string;
-  type: 'midi' | 'audio' | 'osc' | 'dmx' | 'mqtt' | 'udp' | 'value';
+  type: 'midi' | 'audio' | 'osc' | 'dmx' | 'mqtt' | 'udp' | 'value' | 'can-frames' | 'can-signal';
   direction: 'input' | 'output';
 }
 
@@ -92,6 +92,17 @@ export interface AudioModuleStatus {
   rms?: number[]; rmsReady?: boolean; windowSamples?: number;
   valid?: boolean; requiredChannels?: number; response?: number[][]; bypass?: boolean;
   displayValues?: { key: number; value: number }[]; valueOverflow?: boolean;
+  canChannel?: number;
+  canKey?: string;
+  canPoints?: [number, number][];
+  canGeneration?: number;
+  canNow?: number;
+  canPcm?: number;
+  canValid?: boolean;
+  canHardwareTime?: boolean;
+  canMissing?: number;
+  wav?: { phase: 'idle' | 'recording' | 'finishing' | 'saved' | 'interrupted'; error: string;
+    path: string; frames: number; segments: number; missing: number };
 }
 type PortActivityCallback = (entries: PortActivityEntry[]) => void;
 const _portActivitySubscribers: PortActivityCallback[] = [];
@@ -429,10 +440,60 @@ function _dispatchClaimed() {
   _claimedSubscribers.forEach(cb => cb(snapshot));
 }
 
+export interface CanChannelSettings {
+  enabled: boolean;
+  mode: 'classic' | 'fd' | 'fd-non-iso';
+  arbitration: number;
+  data: number;
+}
+export interface CanChannel extends CanChannelSettings {
+  dbc: string;
+  dbcError: string;
+  frames: number;
+  matched: number;
+  busCode: number;
+}
+export interface CanState {
+  sdk: string;
+  index: number;
+  link: 'idle' | 'opening' | 'listening' | 'closing';
+  message: string;
+  elapsedUs: number;
+  connectionRevision: number;
+  dbcRevision: number;
+  channels: CanChannel[];
+  watched: string[];
+  recording: { phase: 'idle' | 'recording' | 'finishing' | 'saved' | 'interrupted'; error: string;
+    folder: string; signalRows: number; audioFrames: number };
+}
+export interface CanSignal {
+  key: string; id: string; channel: number; message: string; name: string; unit: string;
+}
+export type CanPoint = [key: string, timeUs: number, value: number, epoch: number];
+export type CanFrameRow = [sequence: number, timeUs: number, channel: number, id: string, format: string,
+  dlc: number, length: number, bytes: string, matched: boolean];
+export interface CanBatch { frames: CanFrameRow[]; values: CanPoint[]; latest?: CanPoint[]; }
+const canStateListeners = new Set<(value: CanState) => void>();
+const canCatalogListeners = new Set<(value: CanSignal[]) => void>();
+const canBatchListeners = new Set<(value: CanBatch) => void>();
+let canState: CanState | undefined;
+let canCatalog: CanSignal[] = [];
 
 
 // Expose callback target for C++ to call
 (window as any).__bridge = {
+  onCanState: (json: string) => {
+    canState = JSON.parse(json) as CanState;
+    canStateListeners.forEach(listener => listener(canState!));
+  },
+  onCanCatalog: (json: string) => {
+    canCatalog = JSON.parse(json) as CanSignal[];
+    canCatalogListeners.forEach(listener => listener(canCatalog));
+  },
+  onCanBatch: (json: string) => {
+    const batch = JSON.parse(json) as CanBatch;
+    canBatchListeners.forEach(listener => listener(batch));
+  },
   onGraphUpdate: (json: string) => {
     try {
       const state: GraphState = JSON.parse(json);
@@ -744,6 +805,22 @@ function sendToJuce(msg: object) {
 }
 
 export const Bridge = {
+  canAction(action: string, args: object = {}) { sendToJuce({ type: 'canAction', action, args }); },
+  wavRecorder(nodeId: string, action: 'record' | 'stop') { sendToJuce({ type: 'wavRecorder', nodeId, action }); },
+  onCanState(listener: (value: CanState) => void) {
+    canStateListeners.add(listener);
+    if (canState) listener(canState);
+    return () => { canStateListeners.delete(listener); };
+  },
+  onCanCatalog(listener: (value: CanSignal[]) => void) {
+    canCatalogListeners.add(listener);
+    listener(canCatalog);
+    return () => { canCatalogListeners.delete(listener); };
+  },
+  onCanBatch(listener: (value: CanBatch) => void) {
+    canBatchListeners.add(listener);
+    return () => { canBatchListeners.delete(listener); };
+  },
   onSpectrumSnapshots(cb: SpectrumCallback) {
     _spectrumSubscribers.push(cb);
     return () => {

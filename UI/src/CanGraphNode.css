@@ -1,0 +1,37 @@
+.can-graph-node {
+  width: 300px;
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top-width: 3px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-node);
+}
+
+.can-node-body { display: grid; gap: 8px; padding: 9px; font-size: 11px; }
+.can-node-row { min-width: 0; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.can-node-ports { font-size: 10px; }
+.can-node-ports .can-node-row { min-height: 22px; }
+.can-node-field { display: grid; gap: 4px; }
+.can-node-muted { color: var(--text-dim); overflow-wrap: anywhere; line-height: 1.4; }
+.can-node-body label > select { margin-left: 6px; }
+.can-node-body .can-node-field > select { margin-left: 0; }
+.can-node-body button, .can-node-body select, .can-node-body input:not([type="checkbox"]) {
+  min-width: 0;
+  min-height: 25px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+.can-node-body button { flex-shrink: 0; }
+.can-node-body button:not(:disabled), .can-node-body select:not(:disabled) { cursor: pointer; }
+.can-node-body button:disabled { opacity: .55; }
+.can-node-body button.can-node-action { color: var(--can); border-color: var(--can); }
+.can-node-body .can-node-error { color: var(--error, #d65b54); }
+.can-node-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.can-node-grid > div { display: grid; gap: 4px; color: var(--text-dim); }
+.can-node-recording { display: grid; gap: 3px; min-width: 0; }
+.can-node-body .can-chart canvas { height: 116px; }

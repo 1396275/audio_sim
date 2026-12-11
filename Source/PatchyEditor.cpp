@@ -30,6 +30,7 @@ PatchyEditor::PatchyEditor (PatchyProcessor& p)
                // Load graph from JSON
                [&p](const juce::String& json) { p.loadGraphFromJson (json); })
 {
+    bridge.onWavRecording = [&p] (const juce::String& id, const juce::File& file) { p.setWavRecording (id, file); };
     bridge.getHardwareSampleRate = [&p]() { return p.getAudioDeviceManager().getTargetSampleRate(); };
     bridge.getSpectrumSnapshots      = [&p]() { return p.getSpectrumSnapshots(); };
     bridge.getWelchSnapshots         = [&p]() { return p.getWelchSnapshots(); };

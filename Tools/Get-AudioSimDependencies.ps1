@@ -28,6 +28,7 @@ foreach ($package in $packages) {
 
 $sources = @(
     @{ Name = 'JUCE-8.0.12'; Uri = 'https://codeload.github.com/juce-framework/JUCE/zip/refs/tags/8.0.12' },
+    @{ Name = 'dbcppp-3.2.6'; Uri = 'https://codeload.github.com/xR3b0rn/dbcppp/zip/refs/tags/v3.2.6'; Hash = 'B6BE25C5B3505815757EF360E78F3FC28B80DB3B3FA6D01AEFF80184A4D89686' },
     @{ Name = 'mosquitto-2.0.20'; Uri = 'https://codeload.github.com/eclipse-mosquitto/mosquitto/zip/refs/tags/v2.0.20' },
     @{ Name = 'pthreads4w-cmake'; Uri = 'https://codeload.github.com/jwinarske/pthreads4w/zip/refs/heads/cmake' }
 )
@@ -39,6 +40,11 @@ foreach ($source in $sources) {
     }
     $archivePath = Join-Path $dependencyRoot "$($source.Name).zip"
     Write-Host "Downloading source archive: $($source.Name)"
-    Invoke-WebRequest -Uri $source.Uri -OutFile $archivePath -TimeoutSec 180
+    if (-not (Test-Path -LiteralPath $archivePath) -or ($source.Hash -and (Get-FileHash -LiteralPath $archivePath).Hash -ne $source.Hash)) {
+        Invoke-WebRequest -Uri $source.Uri -OutFile $archivePath -TimeoutSec 180
+    }
+    if ($source.Hash -and (Get-FileHash -LiteralPath $archivePath).Hash -ne $source.Hash) {
+        throw "Source archive checksum mismatch: $($source.Name)"
+    }
     [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $dependencyRoot, $true)
 }

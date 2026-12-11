@@ -118,6 +118,29 @@ std::vector<Port> GraphModel::portsForType (int t, const juce::String& nid,
     {
         mk ("Value In", PortType::Value, PortDirection::Input);
     }
+    else if (t == AudioSim::canInputNodeType)
+    {
+        mk ("CAN Frames", PortType::CanFrames, PortDirection::Output);
+    }
+    else if (t == AudioSim::canDecoderNodeType)
+    {
+        mk ("CAN Frames", PortType::CanFrames, PortDirection::Input);
+        mk ("CAN Signal", PortType::CanSignal, PortDirection::Output);
+    }
+    else if (t == AudioSim::canDisplayNodeType || t == AudioSim::canResamplerNodeType)
+    {
+        mk ("CAN Signal", PortType::CanSignal, PortDirection::Input);
+        if (t == AudioSim::canResamplerNodeType)
+        {
+            mk ("Audio In", PortType::Audio, PortDirection::Input);
+            mk ("Audio Out", PortType::Audio, PortDirection::Output);
+            mk ("Audio Out 2", PortType::Audio, PortDirection::Output);
+        }
+    }
+    else if (t == AudioSim::wavRecorderNodeType)
+    {
+        mk ("Audio In", PortType::Audio, PortDirection::Input);
+    }
     else if (t == 31 || t == 32 || t == 33)
     {
         const int inputs = t == 31 ? juce::jlimit (1, 64, portSpec.audioIn > 0 ? portSpec.audioIn : 2) : 1;
@@ -357,6 +380,11 @@ static juce::String labelForType (int t, const juce::String& paxName)
         case 32: return "Demux";
         case 33: return "Parametric EQ";
         case 34: return "Value Display";
+        case AudioSim::canInputNodeType: return "CAN Input";
+        case AudioSim::canDecoderNodeType: return "DBC Decoder";
+        case AudioSim::canDisplayNodeType: return "CAN Display";
+        case AudioSim::canResamplerNodeType: return "CAN Resampler";
+        case AudioSim::wavRecorderNodeType: return "WAV Recorder";
         default: return "Pax Node";
     }
 }
@@ -640,6 +668,28 @@ Connection* GraphModel::addConnection (const juce::String& sn, const juce::Strin
             c.targetNodeId == tn && c.targetPortId == tp)
             return &c;
 
+    const auto port = [this] (const juce::String& nodeId, const juce::String& portId) -> const Port*
+    {
+        if (const auto* node = findNode (nodeId))
+            for (const auto& p : node->ports)
+                if (p.id == portId) return &p;
+        return nullptr;
+    };
+    const auto isCan = [] (const Port* p)
+    {
+        return p && (p->type == PortType::CanFrames || p->type == PortType::CanSignal);
+    };
+    const auto* source = port (sn, sp);
+    const auto* target = port (tn, tp);
+    if (isCan (source) || isCan (target))
+    {
+        if (!source || !target || source->type != target->type || source->direction != PortDirection::Output
+            || target->direction != PortDirection::Input
+            || std::any_of (connections.begin(), connections.end(), [&] (const Connection& c)
+                          { return c.targetNodeId == tn && c.targetPortId == tp; }))
+            return nullptr;
+    }
+
     Connection c;
     c.id           = juce::Uuid().toString();
     c.sourceNodeId = sn; c.sourcePortId = sp;
@@ -722,7 +772,7 @@ juce::var GraphModel::toVar() const
                 if (isOut) { ++valueOut; valueOutTypes.add (tag); }
                 else       { ++valueIn;  valueInTypes.add  (tag); }
             }
-            else { if (isOut) ++midiOut; else ++midiIn; }
+            else if (p.type == PortType::Midi) { if (isOut) ++midiOut; else ++midiIn; }
         }
         obj->setProperty ("audioInputs",  audioIn);
         obj->setProperty ("audioOutputs", audioOut);
@@ -748,6 +798,8 @@ juce::var GraphModel::toVar() const
                     case PortType::MQTT:  return "mqtt";
                     case PortType::UDP:   return "udp";
                     case PortType::Value: return "value";
+                    case PortType::CanFrames: return "can-frames";
+                    case PortType::CanSignal: return "can-signal";
                     default:              return "unknown";
                 }
             }());

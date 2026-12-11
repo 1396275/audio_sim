@@ -46,6 +46,9 @@ git log --oneline --decorate -10
 | Channel Routing > Mux | 31 | 按输入口顺序拼接多通道向量 |
 | Channel Routing > Demux | 32 | 按输出口配置拆分连续通道 |
 | Filters & EQ > Parametric EQ | 33 | 五段参数均衡、频响、独立通道滤波 |
+| CAN Input / DBC Decoder / CAN Display | 35–37 | 选择 CAN 通道、解码单个 DBC 信号、查看时间曲线及物理值 |
+| CAN Resampler | 38 | 将带时间戳的 CAN 信号转换为单通道音频采样，可同时输出对齐的音频 |
+| Audio I/O > WAV Recorder | 39 | 按 Mux 输出顺序保存多通道 32 位浮点 WAV |
 
 启动窗口始终位于系统主显示器：保留主屏内的上次位置，旧位置在副屏或屏幕外时回到主屏居中，并按当前工作区缩小过大的窗口，避开任务栏和原生标题栏。位置在窗口显示前恢复。
 
@@ -104,6 +107,33 @@ Monitor 根据其输入连接的实际信号通道显示；它只有输入，不
 
 分析调度约每秒 10 次，每轮最多更新 8 个所选通道，更多通道轮流刷新，例如 64 通道一轮约 0.8 秒。计算在原生消息线程执行，不在音频回调中计算 FFT；所有通道复用 FFT 计划和临时缓冲。每通道历史缓冲为 65536 个采样；启动时以及大 FFT 设置下，实际平均段数可能小于所选值，各子图显示实际 / 请求段数。样本不足一个完整 FFT 时等待采集；采样率或输入通道数改变后重新积累历史，断开或移除的通道不保留旧实时曲线。
 
+## CAN 画布模块与 WAV 录制
+
+1. 添加 **CAN Input**。在 **CAN Setup** 的 **Port Types** 中设置 CAN0 或 CAN1 的协议、波特率并连接设备。接收使用监听模式，默认从 D:\Software\ZCANPRO 加载 ZLG SDK。
+2. 把 **CAN Input** 的琥珀色 **CAN Frames** 连到 **DBC Decoder**，加载这个通道的 DBC 并选择 RPM 等信号。每个 Decoder 输出一个信号。同一 CAN Input 可接多个 Decoder。
+3. 将青色 **CAN Signal** 分支到 **CAN Display** 和 **CAN Resampler**。Display 显示带单位的物理值和随时间变化的曲线。Resampler 可选 Sample and hold 或 Linear，并可开启低通滤波。Linear 暂时没有后续采样点时保持前值。超过 **Max signal age** 的区间输出 0。
+4. 如需选择声卡某一路，将 **Audio In Device** 接到 **Demux**，点击 **Split to mono**，将所需输出连到 Resampler 的 **Sync audio in**。把绿色 **Aligned audio out** 连到 **Mux** 的第一个输入，把绿色 **CAN PCM out** 连到第二个输入。这样 WAV 第 1 通道是音频，第 2 通道是 CAN 物理值。Mux 输入顺序决定 WAV 通道顺序。
+5. 将 Mux 输出接到 **WAV Recorder**，点击 **Record WAV…** 选择文件，再用 **Stop recording** 完成保存。WAV 使用工程当时的采样率和 32 位浮点编码，可直接保存大于 1 的 RPM。录制过程中采样率、通道数变化或写入队列缺帧时会另开文件。
+
+CAN 输入和 DBC 解码独立运行。CAN Resampler 在音频采样时刻读取 CAN 值，**Alignment delay** 默认为 100 ms，为插值预留后续报文的到达时间。同步接入的音频经过相同延时。使用带 WASAPI 采集时间的真实声卡输入时优先采用采集时刻，其他输入使用图处理时钟。需要做实测阶次分析时，设备链路的固定时差仍需测量。
+
+### CAN Setup 中的独立录制
+
+在 **CAN Input** 模块打开 **CAN Setup**。当前安装使用 ZCANPRO 附带的 32 位 SDK 和 Python，可通过 **Locate ZCANPRO** 选择其他安装位置。使用同一设备前先退出占用设备的 ZCANPRO 会话。**Raw frames** 查看总线帧，**Signals** 查看 DBC 解码后的数据和可录制信号。 [致远电子设备说明](https://www.zlg.com/can/can/product/id/223.html)
+
+- **CAN only** 将开始录制时勾选的信号写入 CSV，每次解码更新写一行。CAN 按报文到达时间采集，音频采样率和 Buffer Size 可以独立调整。
+- **CAN + Audio** 先在 Audio 图里将真实声卡输入接到算法节点，再选算法输出端口和一个勾选的 RPM 信号。音频通道留空会录制该端口的全部通道。**Known delay** 可保存已知的算法延时，供离线对齐时使用。
+- 两种模式都通过 **Start recording** 选择保存位置，通过 **Stop recording** 完成导出。返回画布后，录制会继续运行。
+
+| 文件 | 内容 |
+| --- | --- |
+| `can-signals.csv` | 每次信号更新的会话时间 `time_us`、设备原始时间 `device_time_us`、主机接收时间 `host_receive_us`、通道、CAN ID、信号值和单位 |
+| `audio-NNN.wav` | 选定输出端口的 32 位浮点 WAV。采样率或通道数变化、录制队列缺帧时另开文件 |
+| `audio-timing.csv` | 每个音频块在 WAV 内的起始样本、块长、WASAPI 首样本时间、图输出时间及 `gap` 标记 |
+| `session.json` | RPM 信号、音频端口、文件与采样率、已知延时、时间映射和录制状态 |
+
+离线做 Order Tracking 时，按 audio-timing.csv 的块索引和每段采样率重建 WAV 样本时间，再在有效区间内将 RPM 插值到这条时间轴。time_us、capture_time_us 和 output_time_us 共用会话原点。优先使用标为 wasapi-capture 的时间。缺少设备采样时间时，音频块保留 graph-output 时间。CAN 时间通过设备时间与主机接收时间估计，映射及时间锚点的偏差范围保存在 session.json。两设备之间的固定链路延迟需要在实测中标定。 [WASAPI 时间戳](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer) · [MATLAB Order Tracking](https://www.mathworks.com/help/signal/ref/ordertrack.html)
+
 ## 构建
 
 在此目录执行：
@@ -143,7 +173,7 @@ pwsh -NoProfile -File .\tools\Build-AudioSim.ps1
 
 新建入口和内置处理工厂只启用上表中的 Audio / Source 节点。上游 MIDI、网络、灯光等实现仍保留在源码中供重构参考；默认不构建这些额外 Pax 示例。需要构建它们时可启用 CMake 选项 `AUDIOSIM_BUILD_EXTRA_PAX=ON`。
 
-为方便对照，上游的 `Patchy*` 类名和部分 CMake 内部目标名、`.patchy` 工程格式保留。工程保存拓扑和参数，连续 WAV/CSV 数据记录尚待扩展。
+为方便对照，上游的 `Patchy*` 类名和部分 CMake 内部目标名、`.patchy` 工程格式保留。工程保存拓扑和参数，CAN 信号及联合录制另存到用户选择的会话目录。
 
 ## 来源
 

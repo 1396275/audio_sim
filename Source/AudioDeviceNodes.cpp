@@ -428,7 +428,8 @@ void AudioInDeviceNode::openDevice (const juce::String& deviceName,
         return;
     }
     setSelectedChannels (defaultDeviceChannels (deviceChannelCount));
-    audioFifo.prepareFor (deviceChannelCount, (int) targetSampleRate, targetBlockSize);
+    audioFifo.prepareFor (deviceChannelCount, (int) targetSampleRate, targetBlockSize, true);
+    audioFifo->beginInputStream();
     callbackHandedOver.store (false, std::memory_order_release);
     devManager = &manager;
     registeredDeviceName = deviceName;
@@ -527,7 +528,7 @@ void AudioInDeviceNode::process (int numSamples)
         outputAudio.clear();
         return;
     }
-    const bool gotAudio = fifo->read (outputAudio, numSamples);
+    const bool gotAudio = fifo->read (outputAudio, numSamples, &outputCaptureTime);
     if (disabled || feedbackMuted.load())
         outputAudio.clear();
 
@@ -594,7 +595,7 @@ void AudioInDeviceNode::process (int numSamples)
 void AudioInDeviceNode::audioDeviceIOCallbackWithContext (
     const float* const* inputChannelData, int numInputChannels,
     float* const*, int, int numSamples,
-    const juce::AudioIODeviceCallbackContext&)
+    const juce::AudioIODeviceCallbackContext& context)
 {
     // Shared-fifo fix, 2026-09-24 — handed over: the new node's callback
     // is the only writer now (see transferCallbackTo()).
@@ -661,5 +662,17 @@ void AudioInDeviceNode::audioDeviceIOCallbackWithContext (
             }
     }
 
-    audioFifo->write (inputChannelData, numInputChannels, numSamples, chans);
+    AudioSim::AudioCaptureTime capture;
+#if JUCE_WINDOWS
+    const auto& input = context.inputCapture;
+    if (input.valid)
+    {
+        capture.deviceFrame = (std::int64_t) input.deviceFrame;
+        capture.qpcUs = (std::int64_t) (input.qpc100ns / 10);
+    }
+    capture.gap = input.discontinuity;
+#else
+    juce::ignoreUnused (context);
+#endif
+    audioFifo->write (inputChannelData, numInputChannels, numSamples, chans, capture);
 }

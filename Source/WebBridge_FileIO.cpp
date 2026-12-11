@@ -13,6 +13,22 @@
 
 // ── File operations ───────────────────────────────────────────────────────────
 
+void WebBridge::showWavSaveDialog (const juce::String& nodeId)
+{
+    if (wavChooser) return;
+    const auto* node = graph.findNode (nodeId);
+    if (!node || node->disabled || node->nodeType != AudioSim::wavRecorderNodeType || node->paxName.isNotEmpty()) return;
+    wavChooser = std::make_unique<juce::FileChooser> ("Save multichannel WAV",
+        juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("AudioSim.wav"), "*.wav");
+    wavChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, nodeId] (const juce::FileChooser& dialog)
+        {
+            const auto file = dialog.getResult();
+            if (file != juce::File {} && onWavRecording) onWavRecording (nodeId, file);
+            wavChooser.reset();
+        });
+}
+
 juce::String WebBridge::buildFileStateJson()
 {
     juce::String name = currentFile.existsAsFile()

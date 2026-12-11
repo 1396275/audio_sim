@@ -19,6 +19,7 @@
 #include <algorithm>
 #include "AudioChannelLayout.h"
 #include "AudioModules.h"
+#include "CanGraphNodes.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // rebuild — called on message thread after graph edit
@@ -35,7 +36,9 @@ void ProcessingGraph::rebuild (const GraphModel& model, PaxRegistry* reg,
                                std::function<OscMonitorBuffer*(const juce::String&)>     getOscMonitorBuffer,
                                std::function<UdpMonitorBuffer*(const juce::String&)>     getUdpMonitorBuffer,
                                std::function<MqttMonitorBuffer*(const juce::String&)>    getMqttMonitorBuffer,
-                               std::function<AudioPlayerState*(const juce::String&)>     getAudioPlayerState)
+                               std::function<AudioPlayerState*(const juce::String&)>     getAudioPlayerState,
+                               AudioSim::CanSignalHub* can,
+                               std::function<std::shared_ptr<AudioSim::WavRecorder>(const juce::String&)> getWavRecorder)
 {
     auto snapshot = model.toVar();
     auto* root    = snapshot.getDynamicObject();
@@ -49,6 +52,7 @@ void ProcessingGraph::rebuild (const GraphModel& model, PaxRegistry* reg,
     sortedNodes.clear();
     nodeRouting.clear();
     audioOutputPortCounts.clear();
+    requiresCaptureTime = false;
     layoutDirty = true;
     auto* registry = reg;
 
@@ -127,6 +131,11 @@ void ProcessingGraph::rebuild (const GraphModel& model, PaxRegistry* reg,
                 case 32: proc = std::make_unique<DemuxNode> (id); break;
                 case 33: proc = std::make_unique<EqualizerNode> (id); break;
                 case 34: proc = std::make_unique<ValueDisplayNode> (id); break;
+                case AudioSim::canInputNodeType: proc = std::make_unique<AudioSim::CanInputNode> (id); break;
+                case AudioSim::canDecoderNodeType: proc = std::make_unique<AudioSim::CanDecoderNode> (id, can); break;
+                case AudioSim::canDisplayNodeType: proc = std::make_unique<AudioSim::CanDisplayNode> (id); break;
+                case AudioSim::canResamplerNodeType: proc = std::make_unique<AudioSim::CanResamplerNode> (id); requiresCaptureTime = true; break;
+                case AudioSim::wavRecorderNodeType: proc = std::make_unique<AudioSim::WavRecorderNode> (id, getWavRecorder ? getWavRecorder (id) : nullptr); break;
                 default:
                     juce::Logger::writeToLog ("ProcessingGraph: unknown built-in type " + juce::String (type));
                     break;
@@ -276,6 +285,36 @@ void ProcessingGraph::compileRouting()
     nodeRouting.clear();
     nodeRouting.reserve (nodes.size());
     for (auto& node : nodes) nodeRouting.try_emplace (node.get());
+    std::unordered_map<AudioSim::CanDecoderNode*, int> frameInputs;
+    std::unordered_map<AudioSim::CanSignalInputNode*, AudioSim::CanDecoderNode*> signalInputs;
+    for (const auto& edge : edges)
+    {
+        if (edge.srcPortId.endsWith ("_CAN Frames_out") && edge.dstPortId.endsWith ("_CAN Frames_in"))
+        {
+            auto* source = dynamic_cast<AudioSim::CanInputNode*> (findNode (edge.srcNodeId));
+            auto* decoder = dynamic_cast<AudioSim::CanDecoderNode*> (findNode (edge.dstNodeId));
+            if (source && !source->disabled && decoder && !decoder->disabled)
+                frameInputs.try_emplace (decoder, source->channel);
+        }
+        else if (edge.srcPortId.endsWith ("_CAN Signal_out") && edge.dstPortId.endsWith ("_CAN Signal_in"))
+        {
+            auto* decoder = dynamic_cast<AudioSim::CanDecoderNode*> (findNode (edge.srcNodeId));
+            auto* input = dynamic_cast<AudioSim::CanSignalInputNode*> (findNode (edge.dstNodeId));
+            if (decoder && input) signalInputs.try_emplace (input, decoder);
+        }
+    }
+    for (auto& node : nodes)
+        if (auto* decoder = dynamic_cast<AudioSim::CanDecoderNode*> (node.get()))
+        {
+            const auto binding = frameInputs.find (decoder);
+            decoder->connect (binding != frameInputs.end() ? binding->second : -1);
+        }
+    for (auto& node : nodes)
+        if (auto* input = dynamic_cast<AudioSim::CanSignalInputNode*> (node.get()))
+        {
+            const auto binding = signalInputs.find (input);
+            input->connect (binding != signalInputs.end() ? binding->second : nullptr);
+        }
     const auto portIndex = [](const juce::String& nodeId, const juce::String& portId, bool input)
     {
         const auto label = portId.fromLastOccurrenceOf (nodeId + "_", false, false)
@@ -286,6 +325,7 @@ void ProcessingGraph::compileRouting()
     for (size_t index = 0; index < edges.size(); ++index)
     {
         auto& edge = edges[index];
+        if (edge.srcPortId.endsWith ("_CAN Frames_out") || edge.srcPortId.endsWith ("_CAN Signal_out")) continue;
         hasInputScratch.insert (edge.dstNodeId);
         hasOutputScratch.insert (edge.srcNodeId);
         const auto source = nodeMap.find (edge.srcNodeId);
@@ -366,11 +406,18 @@ void ProcessingGraph::prepare (double sampleRate, int maxBlockSize, int hostChan
 // ─────────────────────────────────────────────────────────────────────────────
 
 void ProcessingGraph::process (juce::AudioBuffer<float>& hostAudio,
-                                juce::MidiBuffer&         hostMidi)
+                                juce::MidiBuffer&         hostMidi,
+                                AudioSim::AudioCaptureTap* capture)
 {
-    if (sortedNodes.empty()) return;
-
     const int numSamples = hostAudio.getNumSamples();
+    const bool record = capture != nullptr && capture->active();
+    const bool propagateCaptureTime = record || requiresCaptureTime;
+    if (sortedNodes.empty())
+    {
+        if (record)
+            capture->capture (numSamples, preparedSampleRate, [](const auto&, int) { return AudioSim::AudioCaptureTap::Output {}; });
+        return;
+    }
 
     // ── 1. Reset all node buffers ─────────────────────────────────────────
     for (auto* n : sortedNodes)
@@ -438,6 +485,7 @@ void ProcessingGraph::process (juce::AudioBuffer<float>& hostAudio,
     {
         const auto& routing = nodeRouting.at (n);
         const auto& currentUpstreamSources = routing.upstreamSources;
+        bool hasAudioTime = false;
 
         // Incoming edge order is unchanged, including non-audio protocols.
         for (size_t edgeIndex : routing.incomingEdges)
@@ -458,6 +506,18 @@ void ProcessingGraph::process (juce::AudioBuffer<float>& hostAudio,
                                : n->inputAudio;
 
                 int chans = std::min ({ srcBuf.getNumChannels(), dstBuf.getNumChannels(), src->getOutputAudioChannels (srcPortIdx) });
+                if (propagateCaptureTime && chans > 0)
+                {
+                    const auto& source = src->outputCaptureTime;
+                    auto& target = n->outputCaptureTime;
+                    if (!hasAudioTime)
+                        target = source;
+                    else if (!source.valid() || source.stream != target.stream || source.deviceFrame != target.deviceFrame)
+                        target = { 0, -1, -1, target.gap || source.gap };
+                    else
+                        target.gap |= source.gap;
+                    hasAudioTime = true;
+                }
                 n->connectedInputAudioChannels = std::max (n->connectedInputAudioChannels, chans);
                 for (int ch = 0; ch < chans; ++ch)
                     dstBuf.addFrom (ch, 0, srcBuf, ch, 0, numSamples);
@@ -722,6 +782,20 @@ void ProcessingGraph::process (juce::AudioBuffer<float>& hostAudio,
         // its own side effect, never its own pass-through.
         if (! n->disabled || n->passesThroughWhenDisabled())
             n->process (numSamples);
+    }
+
+    if (record)
+    {
+        capture->capture (numSamples, preparedSampleRate, [this] (const auto& id, int port)
+        {
+            auto* node = findNode (id);
+            if (node == nullptr || port < 0 || port >= audioOutputPortCounts.at (node))
+                return AudioSim::AudioCaptureTap::Output {};
+            const auto& output = port < (int) node->outputAudioBuffers.size()
+                ? node->outputAudioBuffers[(size_t) port] : node->outputAudio;
+            return AudioSim::AudioCaptureTap::Output {
+                &output, std::min (node->getOutputAudioChannels (port), output.getNumChannels()), node->outputCaptureTime };
+        });
     }
 
     // ── 4. Collect outputs → hostAudio ───────────────────────────────────────

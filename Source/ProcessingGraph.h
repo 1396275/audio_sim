@@ -13,6 +13,9 @@
 #include "ArtNetConsoleNode.h"
 #include "GraphModel.h"
 #include "../Pax/PaxRegistry.h"
+#include "AudioCaptureTap.h"
+
+namespace AudioSim { class CanSignalHub; class WavRecorder; }
 #include <memory>
 #include <cmath>
 #include <unordered_map>
@@ -58,7 +61,9 @@ public:
                  std::function<OscMonitorBuffer*(const juce::String&)>     getOscMonitorBuffer    = nullptr,
                  std::function<UdpMonitorBuffer*(const juce::String&)>     getUdpMonitorBuffer    = nullptr,
                  std::function<MqttMonitorBuffer*(const juce::String&)>    getMqttMonitorBuffer   = nullptr,
-                 std::function<AudioPlayerState*(const juce::String&)>     getAudioPlayerState    = nullptr);
+                 std::function<AudioPlayerState*(const juce::String&)>     getAudioPlayerState    = nullptr,
+                 AudioSim::CanSignalHub* can = nullptr,
+                 std::function<std::shared_ptr<AudioSim::WavRecorder>(const juce::String&)> getWavRecorder = {});
     void prepare (double sampleRate, int maxBlockSize, int hostChannels = 2);
 
     // Real bug found 2026-09-18, following the prepareToPlay()/
@@ -93,7 +98,8 @@ public:
             && preparedBlockSize == other.preparedBlockSize
             && preparedHostChannels == other.preparedHostChannels;
     }
-    void process (juce::AudioBuffer<float>& hostAudio, juce::MidiBuffer& hostMidi);
+    void process (juce::AudioBuffer<float>& hostAudio, juce::MidiBuffer& hostMidi,
+                  AudioSim::AudioCaptureTap* capture = nullptr);
 
     bool isEmpty()    const { return nodes.empty(); }
 
@@ -246,6 +252,7 @@ private:
     std::unordered_set<juce::String> hasOutputScratch;
     std::unordered_map<NodeProcessor*, NodeRouting> nodeRouting;
     std::unordered_map<NodeProcessor*, int> audioOutputPortCounts;
+    bool requiresCaptureTime = false;
 
     void topologicalSort();
     void compileRouting();

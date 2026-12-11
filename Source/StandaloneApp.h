@@ -10,6 +10,7 @@
 
 class StandaloneWindow;
 class SimulationDriver;
+namespace AudioSim { class CanWorkspace; }
 
 // ─────────────────────────────────────────────────────────────────────────────
 class StandaloneApp final : public juce::JUCEApplication
@@ -71,6 +72,7 @@ private:
     std::unique_ptr<PatchyProcessor>     processor;
     PatchyEditor*                        editor = nullptr;
     std::unique_ptr<SimulationDriver>    simulation;
+    std::unique_ptr<AudioSim::CanWorkspace> canWorkspace;
     AudioSettings                        audioSettings;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StandaloneWindow)

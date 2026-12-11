@@ -5,6 +5,7 @@
 #include <vector>
 #include "../Pax/PaxAPI.h"
 #include "AudioSimConfig.h"
+#include "AudioCaptureTime.h"
 
 /**
  * NodeProcessor — base class for all processing nodes.
@@ -86,6 +87,7 @@ public:
     // Physical buffers may be larger than the signal connected to a port.
     virtual int getOutputAudioChannels (int = 0) const { return audioChannelCount; }
     int connectedInputAudioChannels = 0;
+    AudioSim::AudioCaptureTime outputCaptureTime;
     // Prepared on the message thread. Unlike connectedInputAudioChannels,
     // these widths distinguish the separate vector inputs of a Mux.
     std::vector<int> inputPortAudioChannels;
@@ -118,6 +120,7 @@ public:
         outputMidi.clear();
         lastNumSamples = numSamples;
         connectedInputAudioChannels = 0;
+        outputCaptureTime = {};
 
         for (auto& buf : inputAudioBuffers)  buf.clear();
         for (auto& buf : outputAudioBuffers) buf.clear();

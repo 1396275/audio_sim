@@ -230,6 +230,7 @@ void WebBridge::timerCallback()
         pushAudioSnapshots();
         pushSpectrumSnapshots();
         if (++welchTimerTicks >= 3) { welchTimerTicks = 0; pushWelchSnapshots(); }
+        if (pushCanWorkspace) pushCanWorkspace();
         pushPortActivity();
 
         // v0.0.919 — "Host paused — Patchy running independently" indicator:

@@ -219,6 +219,9 @@ public:
     std::function<void(const juce::String&)>       onPrunePaxEdges;
     std::function<void(double, int, bool)> onSetAudioEngineSettings;
     std::function<void()>                  onUIReady;
+    std::function<void (const juce::String&, juce::var)> onCanAction;
+    std::function<void (const juce::String&, const juce::File&)> onWavRecording;
+    std::function<void()>                  pushCanWorkspace;
     std::function<void(const juce::String&, const std::vector<int>&)> onSetAudioDeviceChannels;
     std::function<void(const juce::String&, int, int, const juce::String&, const juce::String&)> onSetUdpSettings;
     std::function<void(const juce::String&, int, const juce::String&, const juce::String&)>      onSetOscSettings;
@@ -378,6 +381,7 @@ private:
 
     std::unique_ptr<Browser> webView;
     std::unique_ptr<AudioDeviceDiscovery> audioDeviceDiscovery;
+    std::unique_ptr<juce::FileChooser> wavChooser;
 
     bool         connected = false;
     int          lastPushedHostPaused = -1;   // v0.0.919 — -1 = push on next tick (page (re)load)
@@ -415,6 +419,7 @@ private:
     // ── File operations ───────────────────────────────────────────────────────
     void saveToFile     (const juce::File& file);
     void showSaveDialog ();
+    void showWavSaveDialog (const juce::String& nodeId);
     void showOpenDialog (const juce::File& startDirOverride = {});
     juce::String buildFileStateJson ();
     // v0.0.923 — recent files / reopen last project (see AppSettings.h)

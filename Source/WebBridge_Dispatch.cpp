@@ -28,6 +28,15 @@ void WebBridge::handleMessage (const juce::String& json)
 
     if (type == "ready")
         handleReady();
+    else if (type == "canAction" && onCanAction)
+        onCanAction (obj->getProperty ("action").toString(), obj->getProperty ("args"));
+    else if (type == "wavRecorder" && onWavRecording)
+    {
+        const auto nodeId = obj->getProperty ("nodeId").toString();
+        const auto action = obj->getProperty ("action").toString();
+        if (action == "record") showWavSaveDialog (nodeId);
+        if (action == "stop") onWavRecording (nodeId, {});
+    }
     else if (type == "addNode")
         handleAddNode (obj);
     else if (type == "setPaxParameter")

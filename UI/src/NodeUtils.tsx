@@ -1006,6 +1006,8 @@ export function isLikelyCompleteHost(host: string): boolean {
 export function portColour (type: string): string {
   switch (type) {
     case 'audio': return 'rgb(20,80,20)';
+    case 'can-frames': return 'var(--can-frames)';
+    case 'can-signal': return 'var(--can)';
     case 'osc':   return 'var(--osc)';
     case 'dmx':   return 'var(--dmx)';
     case 'mqtt':  return 'var(--mqtt)';

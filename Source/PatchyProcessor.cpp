@@ -6,6 +6,16 @@
 #include <utility>
 #include <chrono>
 
+void PatchyProcessor::setWavRecording (const juce::String& nodeId, const juce::File& file)
+{
+    const auto found = wavRecorders.find (nodeId);
+    if (found == wavRecorders.end()) return;
+    if (file == juce::File {}) { found->second->stop(); return; }
+    const auto* node = graphModel.findNode (nodeId);
+    if (node != nullptr && !node->disabled && node->nodeType == AudioSim::wavRecorderNodeType && node->paxName.isEmpty())
+        found->second->start (file);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 PatchyProcessor::PatchyProcessor()
@@ -385,7 +395,7 @@ void PatchyProcessor::processGraphBlock (juce::AudioBuffer<float>& buffer,
     auto baselineStart = logThisBaseline ? std::chrono::high_resolution_clock::now()
                                           : std::chrono::high_resolution_clock::time_point{};
 
-    processingGraph.process (buffer, midiMessages);
+    processingGraph.process (buffer, midiMessages, &audioCapture);
 
     if (logThisBaseline)
     {
@@ -479,6 +489,14 @@ void PatchyProcessor::rebuildProcessingGraph()
     processingGraph.closeUdpBasedProtocolDeviceSockets();
 
     auto newGraph = std::make_unique<ProcessingGraph>();
+    std::erase_if (wavRecorders, [this] (const auto& entry)
+    {
+        const auto* node = graphModel.findNode (entry.first);
+        if (node != nullptr && !node->disabled && node->nodeType == AudioSim::wavRecorderNodeType && node->paxName.isEmpty())
+            return false;
+        entry.second->stop();
+        return node == nullptr && !entry.second->busy();
+    });
     newGraph->rebuild (graphModel, &registry,
                        [this](const juce::String& nid) { return getOrCreateMidiMonitorBuffer(nid); },
                        [this](const juce::String& nid) { return getOrCreateAudioMonitorBuffer(nid); },
@@ -490,7 +508,13 @@ void PatchyProcessor::rebuildProcessingGraph()
                        [this](const juce::String& nid) { return getOrCreateOscMonitorBuffer(nid); },
                        [this](const juce::String& nid) { return getOrCreateUdpMonitorBuffer(nid); },
                        [this](const juce::String& nid) { return getOrCreateMqttMonitorBuffer(nid); },
-                       [this](const juce::String& nid) { return getOrCreateAudioPlayerState(nid); });
+                       [this](const juce::String& nid) { return getOrCreateAudioPlayerState(nid); },
+                       &canSignals, [this] (const juce::String& nid)
+                       {
+                           auto& recorder = wavRecorders[nid];
+                           if (!recorder) recorder = std::make_shared<AudioSim::WavRecorder>();
+                           return recorder;
+                       });
 
     // Transfer existing open audio device connections to the new graph nodes
     // rather than closing and reopening — this avoids the ~1 second audio gap.

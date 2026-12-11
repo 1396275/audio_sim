@@ -44,6 +44,9 @@ import PreferencesPanel, { GraphPreferences, loadPrefs } from './PreferencesPane
 import { HintProvider, HintContext, BUTTON_HINTS, PORT_HINTS, EDGE_HINTS } from './HintPanel';
 import { Menu, ChevronsDownUp, ChevronsUpDown, Settings, ChevronLeft } from 'lucide-react';
 import Sidebar from './Sidebar';
+import CanWorkspace from './CanWorkspace';
+import CanGraphNode, { CanSetupContext } from './CanGraphNode';
+import { GRAPH_CAN_INPUT, GRAPH_WAV_RECORDER } from './BuiltinNodes';
 import SpectrumyserNode from './SpectrumyserNode';
 import ChannelFilterPaxNode from './ChannelFilterPaxNode';
 import EnvelopeNode     from './EnvelopeNode';
@@ -55,7 +58,7 @@ import { themeColor } from './Theme';
 
 // ── Node type registry ────────────────────────────────────────────────────────
 const edgeTypes = { wrapRoute: WrapRouteEdge };   // v0.0.934 — a wire drawn through open-wrap frame ports
-const nodeTypes = { audioModule: AudioModulesNode, custom: GenericNode, midiMonitor: MidiMonitorNode, audioMonitor: AudioMonitorNode, frequencyAnalysis: FrequencyAnalysisNode, audioPlayer: AudioPlayerNode, midiChMatrix: MidiChMatrixNode, midiMorpher: MidiMorpherNode, midiKeyboard: MidiKeyboardNode, spectrumyser: SpectrumyserNode, channelFilterPax: ChannelFilterPaxNode, envelope: EnvelopeNode, audioToDmx: AudioToDmxNode, audioPeakToOsc: AudioPeakToOscNode, dmxMonitor: DmxMonitorNode, dmxConsole: DmxConsoleNode, artNetMonitor: ArtNetMonitorNode, artNetConsole: ArtNetConsoleNode, oscMonitor: OscMonitorNode, udpMonitor: UdpMonitorNode, mqttMonitor: MqttMonitorNode, mqttConsole: MqttConsoleNode, wrap: WrapNode, wrapFrame: WrapFrame, wrapRail: WrapRail, ghost: GhostNode };
+const nodeTypes = { audioModule: AudioModulesNode, canModule: CanGraphNode, custom: GenericNode, midiMonitor: MidiMonitorNode, audioMonitor: AudioMonitorNode, frequencyAnalysis: FrequencyAnalysisNode, audioPlayer: AudioPlayerNode, midiChMatrix: MidiChMatrixNode, midiMorpher: MidiMorpherNode, midiKeyboard: MidiKeyboardNode, spectrumyser: SpectrumyserNode, channelFilterPax: ChannelFilterPaxNode, envelope: EnvelopeNode, audioToDmx: AudioToDmxNode, audioPeakToOsc: AudioPeakToOscNode, dmxMonitor: DmxMonitorNode, dmxConsole: DmxConsoleNode, artNetMonitor: ArtNetMonitorNode, artNetConsole: ArtNetConsoleNode, oscMonitor: OscMonitorNode, udpMonitor: UdpMonitorNode, mqttMonitor: MqttMonitorNode, mqttConsole: MqttConsoleNode, wrap: WrapNode, wrapFrame: WrapFrame, wrapRail: WrapRail, ghost: GhostNode };
 
 // ── Conversion helpers ────────────────────────────────────────────────────────
 // _paxInfoMap lives in NodeUtils.tsx (not declared here) — GenericNode.tsx
@@ -87,7 +90,8 @@ function rawToFlowNode(raw: RawNode, paxInfoMap?: Map<string, PaxInfo>): Node<No
   const isGhost          = !!raw.paxName && _paxListLoaded && !(paxInfoMap?.has(raw.paxName) ?? true);
   return {
     id:       raw.id,
-    type:     raw.nodeType >= 30 && raw.nodeType <= 34 && !raw.paxName ? 'audioModule'
+    type:     raw.nodeType >= GRAPH_CAN_INPUT && raw.nodeType <= GRAPH_WAV_RECORDER && !raw.paxName ? 'canModule'
+            : raw.nodeType >= 30 && raw.nodeType <= 34 && !raw.paxName ? 'audioModule'
             : isMidiMonitor    ? 'midiMonitor'
             : isAudioMonitor   ? 'audioMonitor'
             : isFrequencyAnalysis ? 'frequencyAnalysis'
@@ -149,22 +153,13 @@ function rawToFlowNode(raw: RawNode, paxInfoMap?: Map<string, PaxInfo>): Node<No
 }
 
 function rawToFlowEdge(raw: RawConnection): Edge {
-  const src = raw.sourcePortId.toLowerCase();
-  const cls = src.includes('audio')   ? 'edge-audio'
-            : src.includes('osc')     ? 'edge-osc'
-            : src.includes('artdmx')  ? 'edge-artnet'   // must come before 'dmx'
-            : src.includes('dmx')     ? 'edge-dmx'
-            : src.includes('mqtt')    ? 'edge-mqtt'
-            : src.includes('udp')     ? 'edge-udp'
-            : src.includes('value')   ? 'edge-value'   // Pax adapter/converter ports (Phase 4)
-            : 'edge-midi';
   return {
     id:           raw.id,
     source:       raw.sourceNodeId,
     sourceHandle: raw.sourcePortId,
     target:       raw.targetNodeId,
     targetHandle: raw.targetPortId,
-    className:    cls,
+    className:    edgeClassForHandle(raw.sourcePortId),
     style:        { strokeWidth: 2 },
   };
 }
@@ -202,17 +197,23 @@ function rmsToGlow (rms: number, col: string): string {
 // are typed by their label, not a separate lookup). Module-level since
 // both usePortActivityStyles (per-port Pax value flash) and the main App
 // component (drag-preview line colour) need the exact same mapping.
-function colourForHandleId (handleId: string): string {
+function portTypeForHandle(handleId: string): string {
   const h = handleId.toLowerCase();
-  if (h.includes('audio'))   return 'var(--audio)';
-  if (h.includes('artdmx'))  return 'var(--artnet)';  // must come before 'dmx'
-  if (h.includes('osc'))     return 'var(--osc)';
-  if (h.includes('dmx'))     return 'var(--dmx)';
-  if (h.includes('mqtt'))    return 'var(--mqtt)';
-  if (h.includes('udp'))     return 'var(--udp)';
-  if (h.includes('value'))   return 'var(--value)';  // Pax adapter/converter ports (Phase 4)
-  if (h.includes('midi'))    return 'var(--midi)';
-  return 'var(--accent)';
+  if (/_can frames_(in|out)$/.test(h)) return 'can-frames';
+  if (/_can signal_(in|out)$/.test(h)) return 'can-signal';
+  if (h.includes('audio')) return 'audio';
+  if (h.includes('artdmx')) return 'artnet';
+  if (h.includes('osc')) return 'osc';
+  if (h.includes('dmx')) return 'dmx';
+  if (h.includes('mqtt')) return 'mqtt';
+  if (h.includes('udp')) return 'udp';
+  if (h.includes('value')) return 'value';
+  return 'midi';
+}
+
+function colourForHandleId (handleId: string): string {
+  const type = portTypeForHandle(handleId);
+  return type === 'can-signal' ? 'var(--can)' : `var(--${type})`;
 }
 
 // ── Wraps (v0.0.930) ────────────────────────────────────────────────────────
@@ -268,14 +269,12 @@ function wrapFacePorts (p: RawWrap, nodes: Node<any>[], edges: Edge[]): WrapPort
 // v0.0.934 — an edge class / resting colour from a handle id (same mapping
 // as rawToFlowEdge and index.css)
 function edgeClassForHandle (h: string): string {
-  const s = h.toLowerCase();
-  return s.includes('audio') ? 'edge-audio' : s.includes('osc') ? 'edge-osc' : s.includes('artdmx') ? 'edge-artnet'
-       : s.includes('dmx') ? 'edge-dmx' : s.includes('mqtt') ? 'edge-mqtt' : s.includes('udp') ? 'edge-udp'
-       : s.includes('value') ? 'edge-value' : 'edge-midi';
+  return `edge-${portTypeForHandle(h)}`;
 }
 const EDGE_REST_COLOUR: Record<string, string> = {
   'edge-audio': 'rgb(20,80,20)', 'edge-osc': 'var(--osc)', 'edge-artnet': 'var(--artnet)', 'edge-dmx': 'var(--dmx)',
   'edge-mqtt': 'var(--mqtt)', 'edge-udp': 'var(--udp)', 'edge-value': 'var(--value)', 'edge-midi': 'var(--midi)',
+  'edge-can-frames': 'var(--can-frames)', 'edge-can-signal': 'var(--can)',
 };
 
 // Label gutter of an open frame side: wide enough for its widest port label
@@ -1145,7 +1144,9 @@ function FlowCanvas() {
         // of element type — the standard, correct fix for this exact,
         // well-known SVG-vs-HTML platform quirk.
         const cls = edge.getAttribute('class') ?? '';
-        if (cls.includes('edge-midi'))   setHint(EDGE_HINTS['midi']);
+        if (cls.includes('edge-can-frames')) setHint(EDGE_HINTS['can-frames']);
+        else if (cls.includes('edge-can-signal')) setHint(EDGE_HINTS['can-signal']);
+        else if (cls.includes('edge-midi'))   setHint(EDGE_HINTS['midi']);
         else if (cls.includes('edge-audio')) setHint(EDGE_HINTS['audio']);
         else if (cls.includes('edge-mixed')) setHint(EDGE_HINTS['av']);
         else if (cls.includes('edge-osc'))   setHint(EDGE_HINTS['osc']   ?? EDGE_HINTS['midi']);
@@ -1933,22 +1934,8 @@ function FlowCanvas() {
     const { sourceHandle, targetHandle } = connection;
     if (!sourceHandle || !targetHandle) return false;
 
-    // Extract port type from handle ID — format: {nodeId}_{Label}_{in|out}
-    // Label examples: "Audio In", "OSC Out", "UDP Out", "MQTT In", "ArtDMX In", "MIDI Out"
-    const getPortType = (handle: string): string => {
-      const h = handle.toLowerCase();
-      if (h.includes('audio'))   return 'audio';
-      if (h.includes('artdmx'))  return 'artnet';  // must come before 'dmx'
-      if (h.includes('osc'))     return 'osc';
-      if (h.includes('dmx'))     return 'dmx';
-      if (h.includes('mqtt'))    return 'mqtt';
-      if (h.includes('udp'))     return 'udp';
-      if (h.includes('value'))   return 'value';  // generic Pax adapter/converter ports (Phase 4)
-      return 'midi';
-    };
-
-    const srcType  = getPortType(sourceHandle);
-    const dstType  = getPortType(targetHandle);
+    const srcType  = portTypeForHandle(sourceHandle);
+    const dstType  = portTypeForHandle(targetHandle);
     const srcIsOut = sourceHandle.endsWith('_out');
     const dstIsIn  = targetHandle.endsWith('_in');
 
@@ -1982,47 +1969,34 @@ function FlowCanvas() {
   const onReconnect = useCallback(
     (oldEdge: Edge, viewConnection: Connection) => {
       const newConnection = toRealConnection(viewConnection);   // v0.0.930 — wrap box ports
-      // Remove old connection from C++ model
+      if (!isValidConnection(newConnection)) return;
+      if (portTypeForHandle(newConnection.targetHandle!).startsWith('can-')
+          && getEdges().some(edge => edge.id !== oldEdge.id && edge.targetHandle === newConnection.targetHandle)) return;
       Bridge.removeConnection(oldEdge.id);
-      // Add the new connection if valid
-      if (isValidConnection(newConnection)) {
-        Bridge.addConnection(
-          newConnection.source,
-          newConnection.sourceHandle!,
-          newConnection.target,
-          newConnection.targetHandle!,
-        );
-      }
-      setEdges(es => reconnectEdge(oldEdge, newConnection, es));
+      Bridge.addConnection(newConnection.source, newConnection.sourceHandle!, newConnection.target, newConnection.targetHandle!);
+      setEdges(es => reconnectEdge({ ...oldEdge, className: edgeClassForHandle(newConnection.sourceHandle!) }, newConnection, es));
     },
-    [isValidConnection],
+    [getEdges, isValidConnection],
   );
 
 
   const onConnect = useCallback((viewConnection: Connection) => {
     if (!isValidConnection(viewConnection)) return;
     const connection = toRealConnection(viewConnection);   // v0.0.930 — wrap box ports
+    if (portTypeForHandle(connection.targetHandle!).startsWith('can-')
+        && getEdges().some(edge => edge.targetHandle === connection.targetHandle)) return;
     Bridge.addConnection(
       connection.source,
       connection.sourceHandle!,
       connection.target,
       connection.targetHandle!,
     );
-    const src = connection.sourceHandle?.toLowerCase() ?? '';
-    const edgeCls = src.includes('audio')  ? 'edge-audio'
-                  : src.includes('artdmx') ? 'edge-artnet'  // must come before 'dmx'
-                  : src.includes('osc')    ? 'edge-osc'
-                  : src.includes('dmx')    ? 'edge-dmx'
-                  : src.includes('mqtt')   ? 'edge-mqtt'
-                  : src.includes('udp')    ? 'edge-udp'
-                  : src.includes('value')  ? 'edge-value'
-                  : 'edge-midi';
     setEdges(es => addEdge({
       ...connection,
-      className: edgeCls,
+      className: edgeClassForHandle(connection.sourceHandle!),
       style: { strokeWidth: 2 },
     }, es));
-  }, [isValidConnection]);
+  }, [getEdges, isValidConnection]);
 
   // ── Drag-and-drop ─────────────────────────────────────────────────────────
   //
@@ -2585,8 +2559,27 @@ function FlowCanvas() {
 }
 
 // ── Root export ───────────────────────────────────────────────────────────────
+function CanSetupDialog({ graph, close }: { graph: GraphState | null; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  return <dialog ref={dialog} aria-label="CAN setup" className="can-setup-dialog" onCancel={close}>
+    <div className="can-setup-bar">
+      <strong>CAN Setup</strong>
+      <button onClick={close}>Back to graph</button>
+    </div>
+    <CanWorkspace active graph={graph} />
+  </dialog>;
+}
+
 export default function App() {
   const [isStandalone, setIsStandalone] = useState(false);
+  const [canAvailable, setCanAvailable] = useState(false);
+  const [canOpen, setCanOpen] = useState(false);
+  const [recordingGraph, setRecordingGraph] = useState<GraphState | null>(null);
   const [dawLoopbackEnabled, setDawLoopback] = useState(false);
   const [dawHostEnabled, setDawHost]         = useState(false);
   const dawInRef  = useRef<HTMLDivElement>(null);
@@ -2595,16 +2588,24 @@ export default function App() {
   useEffect(() => {
     return Bridge.onStandaloneMode(setIsStandalone);
   }, []);
+  useEffect(() => Bridge.onCanState(() => setCanAvailable(true)), []);
+  useEffect(() => Bridge.onGraphUpdate(setRecordingGraph), []);
+
+  const showCan = isStandalone && canAvailable;
+  const openCanSetup = useCallback(() => setCanOpen(true), []);
 
   return (
     <DawContext.Provider value={{ isStandalone, dawLoopbackEnabled, setDawLoopback, dawHostEnabled, setDawHost }}>
       <HintProvider>
-        <div style={{ display: 'flex', width: '100%', height: '100%', position: 'relative' }}>   {/* relative: v0.0.921 floating sidebar */}
-          <ReactFlowProvider>
-      <Sidebar />
-            <FlowCanvas />
-          </ReactFlowProvider>
-        </div>
+        <CanSetupContext.Provider value={showCan ? openCanSetup : undefined}>
+          <div className="workspace-shell">
+            <ReactFlowProvider>
+              <Sidebar />
+              <FlowCanvas />
+            </ReactFlowProvider>
+          </div>
+          {showCan && canOpen && <CanSetupDialog graph={recordingGraph} close={() => setCanOpen(false)} />}
+        </CanSetupContext.Provider>
       </HintProvider>
     </DawContext.Provider>
   );

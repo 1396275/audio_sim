@@ -1,0 +1,198 @@
+.workspace-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.can-setup-dialog {
+  margin: auto;
+  width: min(95vw, 1360px);
+  height: min(90vh, 960px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--border-hi);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--bg);
+  overflow: hidden;
+}
+.can-setup-dialog[open] { display: flex; flex-direction: column; }
+.can-setup-dialog::backdrop { background: rgba(2, 5, 12, .68); }
+.can-setup-dialog .can-workspace { flex: 1; min-height: 0; height: auto; }
+.can-setup-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.can-setup-bar button {
+  padding: 4px 8px;
+  background: var(--surface2);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.can-workspace {
+  display: grid;
+  grid-template-columns: minmax(200px, 245px) minmax(0, 1fr);
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  color-scheme: inherit;
+}
+
+.can-workspace .can-config, .can-content {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+}
+
+.can-workspace .can-panel {
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  min-width: 0;
+}
+
+.can-workspace h1 {
+  margin: 0;
+  font-family: 'Syne', sans-serif;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: .025em;
+}
+
+.can-workspace h2 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.can-workspace button, .can-workspace input, .can-workspace select {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  min-height: 27px;
+  color: var(--text);
+  background: var(--surface2);
+  font: inherit;
+}
+
+.can-workspace input[type="checkbox"] {
+  min-height: 0;
+  accent-color: var(--can);
+}
+
+.can-workspace button:not(:disabled), .can-workspace select:not(:disabled) { cursor: pointer; }
+.can-workspace :disabled { opacity: .55; }
+.can-workspace button:hover:not(:disabled) { border-color: var(--border-hi); }
+.can-workspace button[aria-pressed="true"], .can-workspace .can-primary {
+  border-color: var(--can);
+  color: var(--can);
+}
+.can-workspace .can-stop { color: var(--error, #d65b54); }
+
+.can-config > section:first-child { display: flex; flex-direction: column; gap: 8px; }
+.can-config > section:first-child h2 { margin-bottom: 0; }
+.can-device-label { font-weight: 700; }
+.can-path {
+  color: var(--text-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.can-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); min-width: 0; }
+.can-field input, .can-field select { width: 100%; }
+.can-check { display: inline-flex; align-items: center; gap: 6px; }
+.can-port { min-width: 0; border: 1px solid var(--border); border-radius: 5px; padding: 8px; margin: 9px 0 0; }
+.can-port legend { padding: 0 5px; color: var(--can); }
+.can-port > .can-field, .can-rate-fields, .can-file, .can-port .can-path { margin-top: 7px; }
+.can-rate-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.can-rate-fields select { padding-inline: 3px; font-size: 10px; }
+.can-file { display: flex; gap: 6px; }
+
+.can-heading, .can-record-top, .can-trends-heading, .can-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.can-heading, .can-trends-heading { justify-content: space-between; }
+.can-heading span, .can-record-buttons span { color: var(--text-dim); }
+.can-heading .can-live { color: var(--can); }
+.can-status {
+  padding: 7px 10px;
+  border-left: 2px solid var(--can);
+  background: var(--surface);
+}
+.can-error { color: var(--error, #d65b54); margin-top: 6px; }
+.can-record-top h2, .can-trends-heading h2 { margin: 0; }
+.can-record-tabs, .can-record-buttons, .can-record-status, .can-trends-heading label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.can-record-buttons { margin-left: auto; }
+.can-record-status { margin-top: 8px; color: var(--text-dim); gap: 8px; }
+.can-record-status[data-recording-phase="recording"] > span:first-child { color: var(--error, #d65b54); }
+.can-joint-fields {
+  display: grid;
+  grid-template-columns: minmax(125px, 2fr) minmax(125px, 2fr) minmax(82px, 1fr) minmax(93px, 1fr);
+  gap: 8px;
+  margin-top: 9px;
+}
+.can-search { margin-bottom: 8px; }
+.can-search > input { flex: 1 1 140px; }
+.can-table-wrap { overflow: auto; max-height: 270px; }
+.can-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.can-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface2);
+  color: var(--text-dim);
+  text-align: left;
+  font-weight: 600;
+}
+.can-table th, .can-table td { padding: 5px 7px; border-bottom: 1px solid var(--border); }
+.can-table th:first-child, .can-table td:first-child { white-space: nowrap; }
+.can-table tr:hover td { background: var(--surface2); }
+.can-table.can-raw td:nth-child(7) { font-family: monospace; min-width: 130px; }
+.can-empty { margin: 8px 0 2px; color: var(--text-muted); }
+.can-plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); gap: 10px; }
+.can-plots:not(:empty) { margin-top: 9px; }
+.can-chart { min-width: 0; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+.can-chart header { display: flex; gap: 8px; padding: 7px; background: var(--surface2); }
+.can-chart header span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.can-chart strong { white-space: nowrap; color: var(--can); }
+.can-chart canvas { display: block; width: 100%; height: 154px; }
+
+@media (max-width: 760px) {
+  .can-workspace { grid-template-columns: 1fr; padding: 10px; }
+  .can-config { display: grid !important; grid-template-columns: 1fr 1fr; }
+  .can-joint-fields { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 510px) {
+  .can-config { display: flex !important; }
+}

@@ -28,6 +28,8 @@ export const PORT_HINTS: Record<string, { title: string; body: string }> = {
 export const EDGE_HINTS: Record<string, { title: string; body: string }> = {
   'midi':  { title: 'MIDI Connection',  body: 'Carries MIDI data between nodes. Flashes on activity.' },
   'audio': { title: 'Audio Connection', body: 'Carries the connected signal channels between nodes (up to 64). Colour shows signal level.' },
+  'can-frames': { title: 'CAN Frames', body: 'Connect a CAN Input channel to the DBC Decoder.' },
+  'can-signal': { title: 'CAN Signal', body: 'Carries timestamped physical values from the DBC Decoder to CAN Display or CAN Resampler.' },
   'av':    { title: 'Hybrid Connection',body: 'Carries both MIDI and audio signals between nodes.' },
   'value': { title: 'Value Connection', body: 'Carries a generic numeric value between nodes (a Pax adapter/converter port).' },
   'osc':   { title: 'OSC Connection',   body: 'Carries OSC (Open Sound Control) messages between nodes. Flashes on activity.' },

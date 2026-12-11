@@ -50,6 +50,23 @@ FetchContent_Declare(
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(JUCE)
+if(WIN32)
+    find_package(Git REQUIRED)
+    set(wasapi_patch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AudioSimWasapi.patch")
+    set(wasapi_apply "${GIT_EXECUTABLE}" apply --unsafe-paths "--directory=${juce_SOURCE_DIR}")
+    execute_process(COMMAND ${wasapi_apply} --reverse --check "${wasapi_patch}"
+        RESULT_VARIABLE wasapi_patched OUTPUT_QUIET ERROR_QUIET)
+    if(NOT wasapi_patched EQUAL 0)
+        execute_process(COMMAND ${wasapi_apply} "${wasapi_patch}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endif()
+include(cmake/CanDbc.cmake)
+if(WIN32)
+    juce_add_binary_data(AudioSimCanHelper
+        HEADER_NAME "CanHelperData.h"
+        NAMESPACE CanHelperData
+        SOURCES Tools/ZlgCanCapture.py)
+endif()
 
 # ── Build & zip React UI ──────────────────────────────────────────────────────
 set(UI_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/UI")
@@ -161,6 +178,12 @@ set(PATCHY_SOURCES
     Source/WebBridge_FileIO.cpp
     Source/WebBridge_Fragments.cpp
     Source/StandaloneApp.cpp
+    Source/CanDatabase.cpp
+    Source/CanCapture.cpp
+    Source/CanRecording.cpp
+    Source/CanWorkspace.cpp
+    Source/CanGraphNodes.cpp
+    Source/WavRecorder.cpp
     Source/MidiDeviceNodes.cpp
     Source/AudioDeviceNodes.cpp
     Source/SleepGuard.cpp
@@ -244,6 +267,7 @@ function(patchy_configure_target tgt)
 
     if(WIN32)
         target_compile_definitions(${tgt} PRIVATE NOMINMAX JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+        target_link_libraries(${tgt} PRIVATE AudioSimCanHelper)
     endif()
 
     if(NOT NODEGRAPH_DEV_MODE)
@@ -260,6 +284,7 @@ function(patchy_configure_target tgt)
             juce::juce_audio_formats
             juce::juce_gui_extra
             juce::juce_dsp
+            AudioSimDbc
             ${MOSQUITTO_LIBRARY}
         PUBLIC
             juce::juce_recommended_config_flags
@@ -364,6 +389,8 @@ if (PATCHY_BUILD_TESTS)
         Tests/AudioRoutingIntegrationTests.cpp
         Tests/AudioModuleTests.cpp
         Tests/AudioModuleTelemetryTests.cpp
+        Tests/CanRecordingTests.cpp
+        Tests/CanGraphTests.cpp
         Tests/WelchSpectrumTests.cpp
         Tests/WelchChannelAnalysisTests.cpp
         Tests/PaxRoutingTests.cpp)

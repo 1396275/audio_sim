@@ -346,7 +346,142 @@ try {
   statuses[4].audioModule.displayValues = [];
   await evaluate(`window.__bridge.onPortActivity(${JSON.stringify(JSON.stringify(statuses))})`);
   await waitFor(`!document.querySelector('[data-display-key]') && document.querySelector('[data-audio-module="34"]').textContent.includes('Waiting for numeric values')`);
+  // Exercise the typed CAN graph, then the device setup and CSV export dialog.
+  const rpm = { key: '0/0x100/RPM', id: '0x100', channel: 0, message: 'Engine', name: 'RPM', unit: 'rpm' };
+  const temperature = { key: '0/0x100/Temperature', id: '0x100', channel: 0, message: 'Engine', name: 'Temperature', unit: '°C' };
+  const port = { enabled: true, mode: 'fd', arbitration: 500000, data: 2000000, dbc: 'D:/test/powertrain.dbc', dbcError: '', frames: 8, matched: 8, busCode: 0 };
+  const canState = { sdk: 'D:/Software/ZCANPRO', index: 0, link: 'listening', message: '', elapsedUs: 3800000,
+    connectionRevision: 1, dbcRevision: 1,
+    channels: [port, { ...port, enabled: false, dbc: '', frames: 0, matched: 0 }], watched: [],
+    recording: { phase: 'idle', error: '', folder: '', signalRows: 0, audioFrames: 0 } };
+  const pushCan = (event, payload) => evaluate(`window.__bridge[${JSON.stringify(event)}](${JSON.stringify(JSON.stringify(payload))})`);
+  await evaluate("window.__bridge.onStandaloneMode('true')");
+  await pushCan('onCanState', canState);
+  await pushCan('onCanCatalog', [rpm, temperature]);
+  const canNode = (id, label, nodeType, x, y, ports, settings = {}) =>
+    ({ id, label, nodeType, x, y, ports, settingsJson: JSON.stringify(settings) });
+  const canNodes = [
+    canNode('can_bus', 'CAN Input', 35, 25, 45, [audioPort('can_bus', 'CAN Frames', 'output', 'can-frames')]),
+    canNode('dbc_decoder', 'DBC Decoder', 36, 380, 45, [audioPort('dbc_decoder', 'CAN Frames', 'input', 'can-frames'),
+      audioPort('dbc_decoder', 'CAN Signal', 'output', 'can-signal')]),
+    canNode('can_display', 'CAN Display', 37, 735, 45, [audioPort('can_display', 'CAN Signal', 'input', 'can-signal')]),
+    canNode('can_conversion', 'CAN Resampler', 38, 735, 400, [audioPort('can_conversion', 'CAN Signal', 'input', 'can-signal'),
+      audioPort('can_conversion', 'Audio In', 'input'), audioPort('can_conversion', 'Audio Out', 'output'), audioPort('can_conversion', 'Audio Out 2', 'output')]),
+    canNode('wave_writer', 'WAV Recorder', 39, 1100, 625, [audioPort('wave_writer', 'Audio In', 'input')]),
+    { ...modules[3], x: 170, y: 385 },
+    canNode('record_mux', 'Mux', 31, 1100, 375, [audioPort('record_mux', 'Audio In', 'input'),
+      audioPort('record_mux', 'Audio In 2', 'input'), audioPort('record_mux', 'Audio Out', 'output')]),
+  ];
+  const wire = (id, sourceNodeId, out, targetNodeId, input) => ({ id, sourceNodeId, targetNodeId,
+    sourcePortId: `${sourceNodeId}_${out}_out`, targetPortId: `${targetNodeId}_${input}_in` });
+  const canWires = [
+    wire('can_frames_wire', 'can_bus', 'CAN Frames', 'dbc_decoder', 'CAN Frames'),
+    wire('can_display_wire', 'dbc_decoder', 'CAN Signal', 'can_display', 'CAN Signal'),
+    wire('can_convert_wire', 'dbc_decoder', 'CAN Signal', 'can_conversion', 'CAN Signal'),
+    wire('audio_sync_wire', 'test_eq', 'Audio Out', 'can_conversion', 'Audio In'),
+    wire('audio_rec_wire', 'can_conversion', 'Audio Out 2', 'record_mux', 'Audio In'),
+    wire('can_pcm_wire', 'can_conversion', 'Audio Out', 'record_mux', 'Audio In 2'),
+    wire('mux_wav_wire', 'record_mux', 'Audio Out', 'wave_writer', 'Audio In'),
+  ];
+  await pushCan('onGraphUpdate', { ...graph, nodes: canNodes, connections: canWires });
+  await waitFor(`document.querySelectorAll('[data-can-module]').length === 5`);
+  const checkEdgeColors = async () => {
+    const colors = await evaluate(`['can-frames', 'can-signal', 'audio'].map(type =>
+      getComputedStyle(document.querySelector('.edge-' + type + ' .react-flow__edge-path')).stroke)`);
+    assert.equal(new Set(colors).size, 3, 'CAN frames, decoded CAN signals and audio need distinct wire colors');
+  };
+  await waitFor(`!!document.querySelector('.edge-can-frames .react-flow__edge-path')`);
+  await checkEdgeColors();
+  const canStatus = [
+    moduleStatus('dbc_decoder', { inputChannels: 0, sampleRate: 48000, inputWidths: [], outputWidths: [], canChannel: 0 }),
+    moduleStatus('can_display', { inputChannels: 0, sampleRate: 48000, inputWidths: [], outputWidths: [], canKey: rpm.key,
+      canPoints: [[1000000, 1000], [1150000, 1400], [1350000, 1575]], canGeneration: 1, canNow: 1360000 }),
+    moduleStatus('can_conversion', { inputChannels: 1, sampleRate: 48000, inputWidths: [1], outputWidths: [1, 1],
+      canKey: rpm.key, canHardwareTime: true, canValid: true, canPcm: 1575 }),
+    moduleStatus('wave_writer', { inputChannels: 2, sampleRate: 48000, inputWidths: [2], outputWidths: [],
+      wav: { phase: 'idle', error: '', path: '', frames: 0, segments: 0, missing: 0 } }),
+  ];
+  await pushCan('onPortActivity', canStatus);
+  await waitFor(`document.querySelector('[data-can-module="37"]').textContent.includes('1575 rpm')`);
+  const selectField = (selector, value) => evaluate(`(() => {
+    const select = document.querySelector(${JSON.stringify(selector)});
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await selectField('[aria-label="DBC signal"]', rpm.key);
+  const changedSettings = () => evaluate(`window.testMessages.filter(message => message.type === 'commitSettingsChange').at(-1)`);
+  assert.equal(JSON.parse((await changedSettings()).settings).signalKey, rpm.key);
+  await selectField('[data-can-module="38"] select', 'linear');
+  assert.equal(JSON.parse((await changedSettings()).settings).method, 'linear');
+  await click('Record WAV…');
+  const lastWav = () => evaluate(`window.testMessages.filter(message => message.type === 'wavRecorder').at(-1)`);
+  assert.deepEqual(await lastWav(), { type: 'wavRecorder', nodeId: 'wave_writer', action: 'record' });
+  canStatus[3].audioModule.wav.phase = 'recording';
+  await pushCan('onPortActivity', canStatus);
+  await waitFor(`!!document.querySelector('[data-wav-phase="recording"]')`);
+  await click('Stop recording');
+  assert.deepEqual(await lastWav(), { type: 'wavRecorder', nodeId: 'wave_writer', action: 'stop' });
+  canStatus[3].audioModule.wav = { phase: 'saved', error: '', path: 'D:/test/combined.wav', frames: 48000, segments: 1, missing: 0 };
+  await pushCan('onPortActivity', canStatus);
+  await waitFor(`!!document.querySelector('[data-wav-phase="saved"]')`);
+  await screenshot('can-graph-light.png');
+  await click('CAN Setup');
+  await waitFor(`document.querySelector('[aria-label="CAN workspace"]')?.offsetWidth > 0`);
+  const panelText = await evaluate(`document.querySelector('[aria-label="CAN workspace"]').textContent`);
+  for (const label of ['Port Types', 'CAN0', 'CAN1', 'USBCANFD-200U', 'Classical CAN', 'CAN FD (ISO)'])
+    assert.ok(panelText.includes(label), `Missing CAN control ${label}`);
+  assert.equal(await evaluate(`document.querySelector('.can-record button.can-primary').disabled`), true);
+  await evaluate(`document.querySelector('input[aria-label="Select CAN0 · Engine.RPM"]').click()`);
+  const lastCanAction = () => evaluate(`window.testMessages.filter(message => message.type === 'canAction').at(-1)`);
+  assert.deepEqual((await lastCanAction()).args.keys, [rpm.key]);
+  const batch = { values: [[rpm.key, 1500000, 1000, 0], [rpm.key, 2700000, 1350, 0], [rpm.key, 3600000, 1575, 0]],
+    latest: [[rpm.key, 3600000, 1575, 0], [temperature.key, 3600000, 42.3, 0]],
+    frames: [[1, 3600000, 0, '0x100', 'CAN FD + BRS', 9, 12, '803E7F800000000000000000', true]] };
+  await pushCan('onCanBatch', batch);
+  await waitFor(`document.querySelector('[data-can-signal="0/0x100/RPM"]')?.textContent.includes('1575rpm')`);
+  assert.ok(await evaluate(`document.querySelector('[data-can-signal="0/0x100/Temperature"]').textContent.includes('42.3°C')`));
+  await waitFor(`!!document.querySelector('.can-plots canvas')`);
+  await screenshot('can-workspace-light.png');
+  await click('Start recording');
+  let canAction = await lastCanAction();
+  assert.equal(canAction.action, 'record');
+  assert.equal(canAction.args.joint, false);
+  assert.deepEqual(canAction.args.keys, [rpm.key]);
+  await click('Raw frames');
+  await waitFor(`document.querySelector('.can-raw tbody')?.textContent.includes('0x100CAN FD + BRS91280 3E')`);
+  await click('Signals');
+  await click('CAN + Audio');
+  assert.equal(await evaluate(`document.querySelector('.can-record button.can-primary').disabled`), true);
+  const choose = async (index, value) => {
+    await evaluate(`(() => {
+      const select = document.querySelectorAll('.can-joint-fields select')[${index}];
+      select.value = ${JSON.stringify(value)};
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+  };
+  await choose(0, 'test_eq/test_eq_Audio Out_out');
+  await choose(1, rpm.key);
+  await click('Start recording');
+  canAction = await lastCanAction();
+  assert.equal(canAction.action, 'record');
+  assert.equal(canAction.args.joint, true);
+  assert.equal(canAction.args.node, 'test_eq');
+  assert.equal(canAction.args.port, 'test_eq_Audio Out_out');
+  assert.equal(canAction.args.rpm, rpm.key);
+  assert.deepEqual(canAction.args.keys, [rpm.key]);
+  await pushCan('onCanState', { ...canState, watched: [rpm.key], recording: { ...canState.recording, phase: 'recording' } });
+  await waitFor(`!!document.querySelector('[data-recording-phase="recording"]')`);
+  await click('Back to graph');
+  await waitFor(`!document.querySelector('dialog[open]') && document.querySelector('.react-flow').offsetWidth > 0`);
+  await click('CAN Setup');
+  await click('Stop recording');
+  assert.equal((await lastCanAction()).action, 'stop');
+  await pushCan('onCanState', { ...canState, watched: [rpm.key], recording: { ...canState.recording, phase: 'saved', signalRows: 10, audioFrames: 48000 } });
+  await waitFor(`document.querySelector('[data-recording-phase="saved"]').textContent.includes('48,000 audio frames')`);
+  await pushCan('onCanState', { ...canState, watched: [rpm.key], dbcRevision: 2 });
+  await waitFor(`!document.querySelector('[data-can-signal="0/0x100/RPM"]').textContent.includes('1575')`);
   assert.deepEqual(errors, [], 'UI must have no runtime exceptions');
+  console.log('PASS: typed and colored CAN graph, DBC selection, resampling, WAV controls, and CAN setup with CSV and joint recording');
   console.log('PASS: module categories, RMS numeric precision, Value Display formats and precision, display restoration and clearing, Mux ports, Demux controls, EQ response and parameters');
   console.log('PASS: live PSD, hold/replace/clear, subplots, 1/2/3/4/8-column grid geometry and cursor, per-channel holds, channel selection, save/reload, input shrink/disconnect, low-rate range, dark/light rendering');
   console.log('PASS: weighting switch, plot and cursor updates on distinct FFT grids, DC, raw hold and settings reload');

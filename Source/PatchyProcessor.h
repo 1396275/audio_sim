@@ -6,6 +6,8 @@
 #include "GraphModel.h"
 #include "PatchyLog.h"
 #include "ProcessingGraph.h"
+#include "CanSignalFeed.h"
+#include "WavRecorder.h"
 #include "MidiDeviceNodes.h"
 #include "MidiMonitorNode.h"
 #include "DmxConsoleNode.h"
@@ -99,6 +101,9 @@ public:
 
     //─── Graph API (called from editor / WebBridge on message thread) ──────
     GraphModel&      getGraphModel()      { return graphModel; }
+    AudioSim::AudioCaptureTap& getAudioCaptureTap() { return audioCapture; }
+    AudioSim::CanSignalHub& getCanSignals() { return canSignals; }
+    void setWavRecording (const juce::String& nodeId, const juce::File&);
 
     /** Call after any structural change to the graph model. */
     void rebuildProcessingGraph();
@@ -1700,7 +1705,10 @@ public:
 
 private:
     GraphModel          graphModel;
+    AudioSim::CanSignalHub canSignals;
     ProcessingGraph     processingGraph;
+    AudioSim::AudioCaptureTap audioCapture;
+    std::unordered_map<juce::String, std::shared_ptr<AudioSim::WavRecorder>> wavRecorders;
     PaxRegistry  registry;
     MidiDeviceManager   midiDeviceManager;
     AudioDeviceManager  audioDeviceManager;

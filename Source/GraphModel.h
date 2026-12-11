@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <deque>
 
-enum class PortType      { Midi, Audio, OSC, DMX, MQTT, UDP, Value };
+enum class PortType      { Midi, Audio, OSC, DMX, MQTT, UDP, Value, CanFrames, CanSignal };
 enum class PortDirection { Input, Output };
 
 struct Port
