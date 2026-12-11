@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { NodeProps } from '@xyflow/react';
 import { Bridge } from './Bridge';
@@ -6,19 +6,22 @@ import { Checkbox, NodeHandle, NodeHeader, SettingsPanelHeader, useNodeCollapsed
 import { NodeSelect } from './NodeSelect';
 import ValueBox from './ValueBox';
 import { themeColor, useTheme } from './Theme';
-import { FFT_SIZES, WINDOWS, FREQUENCY_DEFAULTS, FrequencyAnalysisSettings, SpectrumTrace,
+import { FFT_SIZES, WINDOWS, WEIGHTINGS, FREQUENCY_DEFAULTS, FrequencyAnalysisSettings, FrequencyWeighting, SpectrumTrace,
   frequencyRange, readFrequencySettings, visibleFrequencyChannels } from './FrequencyAnalysisSettings';
+import { weightingOffsets } from './FrequencyWeighting';
 
 const WIDTH = 500, HEIGHT = 240;
 const plotBounds = (width: number) => ({ left: 48, right: width - 14, top: 22, bottom: HEIGHT - 28 });
 const GRID_GAP = 8, GRID_PLOT_WIDTH = 360;
 const hz = (v: number) => v >= 1000 ? `${Number((v / 1000).toFixed(2))}k` : `${Number(v.toFixed(1))}`;
 const windowLabel = (name: string) => WINDOWS.find(w => w.id === name)?.name ?? name;
+const weightingLabel = (id: FrequencyWeighting) => WEIGHTINGS.find(w => w.id === id)?.name ?? WEIGHTINGS[0].name;
+const spectrumGrid = ({ sr, fftSize }: Pick<SpectrumTrace, 'sr' | 'fftSize'>) => `${sr}/${fftSize}`;
 const button: CSSProperties = { fontSize: 10, border: '1px solid var(--border)', borderRadius: 3,
   padding: '4px 8px', background: 'var(--surface2)', color: 'var(--text-dim)', cursor: 'pointer' };
 
 function draw(ctx: CanvasRenderingContext2D, s: FrequencyAnalysisSettings, live: SpectrumTrace | null,
-  sampleRate: number, channels: number, cursor: number | null, canvasWidth: number) {
+  sampleRate: number, channels: number, cursor: number | null, canvasWidth: number, offsetsByGrid: ReadonlyMap<string, Float64Array>) {
   const PLOT = plotBounds(canvasWidth);
   const range = frequencyRange(s, sampleRate);
   const width = PLOT.right - PLOT.left, height = PLOT.bottom - PLOT.top;
@@ -29,7 +32,7 @@ function draw(ctx: CanvasRenderingContext2D, s: FrequencyAnalysisSettings, live:
   ctx.clearRect(0, 0, canvasWidth, HEIGHT);
   ctx.fillStyle = themeColor('--scope-bg'); ctx.fillRect(0, 0, canvasWidth, HEIGHT);
   ctx.font = '10px monospace'; ctx.lineWidth = 0.5;
-  ctx.fillStyle = themeColor('--plot-label'); ctx.fillText('PSD · dBFS/Hz', 5, 12);
+  ctx.fillStyle = themeColor('--plot-label'); ctx.fillText(`PSD · dBFS/Hz · ${weightingLabel(s.weighting)}`, 5, 12);
   ctx.fillText('Hz', canvasWidth - 22, HEIGHT - 3);
   ctx.strokeStyle = themeColor('--plot-grid'); ctx.beginPath();
   for (let i = 0; i <= 5; ++i) {
@@ -57,12 +60,13 @@ function draw(ctx: CanvasRenderingContext2D, s: FrequencyAnalysisSettings, live:
   const trace = (spectrum: SpectrumTrace | null, colour: string, held: boolean) => {
     if (!spectrum?.decibels.length) return;
     const binHz = spectrum.sr / spectrum.fftSize;
+    const offsets = offsetsByGrid.get(spectrumGrid(spectrum));
     ctx.strokeStyle = colour; ctx.lineWidth = held ? 1.3 : 1.5; ctx.setLineDash(held ? [5, 3] : []);
     ctx.beginPath(); let started = false;
-    const first = Math.max(s.scale === 'log' ? 1 : 0, Math.floor(range.minimum / binHz));
+    const first = Math.max(s.scale === 'log' || offsets ? 1 : 0, Math.floor(range.minimum / binHz));
     const last = Math.min(spectrum.decibels.length - 1, Math.ceil(range.maximum / binHz));
     for (let bin = first; bin <= last; ++bin) {
-      const x = xAt(bin * binHz), y = yAt(spectrum.decibels[bin]);
+      const x = xAt(bin * binHz), y = yAt(spectrum.decibels[bin] + (offsets?.[bin] ?? 0));
       if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     }
     ctx.stroke(); ctx.setLineDash([]);
@@ -80,9 +84,10 @@ function draw(ctx: CanvasRenderingContext2D, s: FrequencyAnalysisSettings, live:
   }
 }
 
-const SpectrumPlot = memo(function SpectrumPlot({ settings, channel, live, held, sampleRate, inputChannels, canvasWidth, onHold, onClear }: {
+const SpectrumPlot = memo(function SpectrumPlot({ settings, channel, live, held, sampleRate, inputChannels, canvasWidth, offsetsByGrid, onHold, onClear }: {
   settings: FrequencyAnalysisSettings; channel: number; live: SpectrumTrace | null; held: SpectrumTrace | null;
-  sampleRate: number; inputChannels: number; canvasWidth: number; onHold: (channel: number) => void; onClear: (channel: number) => void;
+  sampleRate: number; inputChannels: number; canvasWidth: number; offsetsByGrid: ReadonlyMap<string, Float64Array>;
+  onHold: (channel: number) => void; onClear: (channel: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -92,19 +97,23 @@ const SpectrumPlot = memo(function SpectrumPlot({ settings, channel, live, held,
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       const ctx = canvas.current?.getContext('2d');
-      if (ctx) draw(ctx, { ...settings, channel, held }, live, sampleRate, inputChannels, cursor, canvasWidth);
+      if (ctx) draw(ctx, { ...settings, channel, held }, live, sampleRate, inputChannels, cursor, canvasWidth, offsetsByGrid);
     });
     return () => cancelAnimationFrame(raf);
-  }, [settings, channel, live, held, sampleRate, inputChannels, cursor, canvasWidth, theme]);
+  }, [settings, channel, live, held, sampleRate, inputChannels, cursor, canvasWidth, offsetsByGrid, theme]);
   const atCursor = (trace: SpectrumTrace | null) => {
     if (!trace || cursor === null || cursor > trace.sr / 2) return '—';
-    const value = trace.decibels[Math.round(cursor * trace.fftSize / trace.sr)];
-    return value === undefined ? '—' : `${value.toFixed(1)} dBFS/Hz`;
+    const bin = Math.round(cursor * trace.fftSize / trace.sr);
+    const value = trace.decibels[bin];
+    if (value === undefined) return '—';
+    const db = value + (offsetsByGrid.get(spectrumGrid(trace))?.[bin] ?? 0);
+    return `${db === -Infinity ? '−∞' : db.toFixed(1)} dBFS/Hz`;
   };
   return <section data-spectrum-channel={channel} style={{ minWidth: 0, border: '1px solid var(--border)', borderRadius: 4 }}>
     <div style={{ padding: '5px 7px', fontSize: 10, color: 'var(--audio)', background: 'var(--surface2)' }}>Ch {channel + 1}</div>
     <canvas ref={canvas} width={canvasWidth} height={HEIGHT}
       aria-label={settings.layout === 'single' ? 'Welch power spectral density' : `Welch power spectral density — Ch ${channel + 1}`}
+      aria-description={`${weightingLabel(settings.weighting)} weighting, dBFS per hertz`}
       onMouseMove={event => {
         const bounds = event.currentTarget.getBoundingClientRect();
         const position = Math.max(0, Math.min(1, ((event.clientX - bounds.left) * canvasWidth / bounds.width - plot.left) / (plot.right - plot.left)));
@@ -161,6 +170,19 @@ function FrequencyAnalysisNode({ id, data, selected }: NodeProps) {
       return { sampleRate: latest.sr, inputChannels: latest.inputChannels, traces: next };
     });
   }), [id]);
+  const { fftSize, weighting, held, heldChannels } = settings;
+  const offsetsByGrid = useMemo(() => {
+    const offsets = new Map<string, Float64Array>();
+    if (weighting === 'z') return offsets;
+    // Live channels share a grid. Held references keep their captured grids.
+    const grids = [{ sr: sampleRate, fftSize }, ...heldChannels];
+    if (held) grids.push(held);
+    for (const grid of grids) {
+      const key = spectrumGrid(grid);
+      if (!offsets.has(key)) offsets.set(key, weightingOffsets(weighting, grid.sr, grid.fftSize));
+    }
+    return offsets;
+  }, [fftSize, weighting, held, heldChannels, sampleRate]);
   const range = frequencyRange(settings, sampleRate);
   const nyquist = sampleRate / 2;
   const frequencyStep = Math.min(1, (range.maximum - range.minimum) / 10);
@@ -193,6 +215,7 @@ function FrequencyAnalysisNode({ id, data, selected }: NodeProps) {
         {field('Window', select(settings.window, WINDOWS, v => patch({ window: v })))}
         {field('FFT length', select(String(settings.fftSize), FFT_SIZES.map(n => ({ id: String(n), name: `${n} points` })), v => patch({ fftSize: Number(v) })))}
         {field('Welch averages', select(String(settings.averages), [2, 4, 8, 16].map(n => ({ id: String(n), name: `${n} segments` })), v => patch({ averages: Number(v) })))}
+        {field('Weighting', <div data-frequency-weighting>{select(settings.weighting, [...WEIGHTINGS], v => patch({ weighting: v as FrequencyWeighting }))}</div>)}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 7 }}>
         <button style={{ ...button, color: settings.layout === 'single' ? 'var(--audio)' : undefined }} aria-pressed={settings.layout === 'single'} onClick={() => patch({ layout: 'single' })}>Single channel</button>
@@ -223,7 +246,7 @@ function FrequencyAnalysisNode({ id, data, selected }: NodeProps) {
         {visible.map(channel => <SpectrumPlot key={channel} settings={settings} channel={channel}
           live={traces[channel] ?? null} sampleRate={sampleRate} inputChannels={inputChannels} canvasWidth={plotWidth}
           held={settings.layout === 'single' ? settings.held : settings.heldChannels.find(h => h.channel === channel) ?? (settings.held?.channel === channel ? settings.held : null)}
-          onHold={hold} onClear={clear} />)}
+          offsetsByGrid={offsetsByGrid} onHold={hold} onClear={clear} />)}
         {!visible.length && <div style={{ gridColumn: '1 / -1', padding: 25, fontSize: 11, color: 'var(--text-muted)' }}>{inputChannels ? 'Select channels to view their spectra' : 'Connect an audio signal'}</div>}
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'end', marginTop: 6 }}>
@@ -243,7 +266,7 @@ function FrequencyAnalysisNode({ id, data, selected }: NodeProps) {
     {showSettings && <div className="nodrag nowheel" onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: '100%', top: 0, marginLeft: 6,
       width: 270, padding: 12, background: 'var(--surface2)', border: '1px solid var(--border-hi)', borderRadius: 'var(--radius)', boxShadow: 'var(--shadow-panel)' }}>
       <SettingsPanelHeader title="Frequency Analysis" onClose={closeSettings} onReset={() => patch({ ...FREQUENCY_DEFAULTS })} />
-      <p style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.6 }}>Welch one-sided power spectral density with periodic windows and 50% overlap. Power is averaged before conversion to dBFS/Hz. DC is retained on the linear axis.</p>
+      <p style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.6 }}>Welch one-sided power spectral density with periodic windows and 50% overlap. Power is averaged before conversion to dBFS/Hz. Weighting applies to live and held spectra. Z (Flat) retains DC on the linear axis.</p>
       <div style={{ display: 'flex', gap: 8 }}>
         {field('Minimum (dBFS/Hz)', <ValueBox value={settings.dbMin} min={-200} max={settings.dbMax - 1} width={90} onCommit={v => patch({ dbMin: v })} />)}
         {field('Maximum (dBFS/Hz)', <ValueBox value={settings.dbMax} min={settings.dbMin + 1} max={20} width={90} onCommit={v => patch({ dbMax: v })} />)}

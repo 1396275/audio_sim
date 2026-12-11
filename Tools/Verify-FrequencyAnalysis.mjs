@@ -220,6 +220,50 @@ try {
   await waitFor('document.querySelectorAll("canvas").length === 0');
   await click('Single channel');
   await sendSpectrum({ ...snapshot, sr: 1500, inputChannels: 0, averages: 0, decibels: '' });
+  // Check a live and held spectrum at the same physical frequency on two FFT grids.
+  const reference = { sr: 12800, fftSize: 256, channel: 0, window: 'hann', averages: 8,
+    decibels: Array.from({ length: 129 }, (_, bin) => bin === 2 ? -50 : -90) };
+  graph.nodes[0].settingsJson = JSON.stringify({ fftSize: 256, freqMax: 1000, held: reference });
+  await evaluate(`window.__bridge.onGraphUpdate(${JSON.stringify(JSON.stringify(graph))})`);
+  await waitFor(`document.body.textContent.includes('Held: Ch 1 · 256 points · Hann · 12800 Hz')`);
+  await sendSpectrum({ ...snapshot, sr: 25600, fftSize: 256, decibels: Array(129).fill(-60).join(',') });
+  const moveFrequencyCursor = fraction => evaluate(`(() => {
+    const canvas = document.querySelector('[data-spectrum-channel="0"] canvas');
+    const r = canvas.getBoundingClientRect();
+    const x = r.left + (48 + (canvas.width - 14 - 48) * ${fraction}) * r.width / canvas.width;
+    canvas.dispatchEvent(new MouseEvent('mousemove', {clientX: x, bubbles: true}));
+  })()`);
+  const chooseWeighting = async label => {
+    await evaluate(`document.querySelector('[data-frequency-weighting] .nodrag > div').click()`);
+    await evaluate(`(() => {
+      const option = [...document.querySelectorAll('[data-frequency-weighting] .nodrag > div + div > div')]
+        .find(e => e.querySelector('span')?.textContent === ${JSON.stringify(label)});
+      if (!option) throw new Error('Missing weighting option'); option.click();
+    })()`);
+  };
+  const plotHash = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const canvas = document.querySelector('[data-spectrum-channel="0"] canvas');
+    const pixels = canvas.getContext('2d').getImageData(48, 22, canvas.width - 62, canvas.height - 50).data;
+    resolve(pixels.reduce((hash, value) => Math.imul(hash ^ value, 16777619), 2166136261));
+  })))`);
+  await moveFrequencyCursor(0.1);
+  await waitFor(`document.body.textContent.includes('Live -60.0 dBFS/Hz · Held -50.0 dBFS/Hz')`);
+  const flatPlot = await plotHash();
+  await chooseWeighting('A');
+  await waitFor(`document.body.textContent.includes('Live -79.1 dBFS/Hz · Held -69.1 dBFS/Hz')`);
+  assert.notEqual(await plotHash(), flatPlot, 'Weighting must redraw the plotted data without another native snapshot');
+  await moveFrequencyCursor(0);
+  await waitFor(`document.body.textContent.includes('Live −∞ dBFS/Hz · Held −∞ dBFS/Hz')`);
+  await moveFrequencyCursor(0.1);
+  await click('Replace held');
+  captured = await evaluate(`JSON.parse(window.testMessages.filter(m => m.type === 'commitSettingsChange').at(-1).settings)`);
+  assert.equal(captured.weighting, 'a');
+  assert.equal(captured.held.decibels[1], -60, 'Capture must store the raw PSD so switching or reloading cannot double-weight it');
+  await chooseWeighting('Z (Flat)');
+  await waitFor(`document.body.textContent.includes('Live -60.0 dBFS/Hz · Held -60.0 dBFS/Hz')`);
+  graph.nodes[0].settingsJson = JSON.stringify(captured);
+  await evaluate(`window.__bridge.onGraphUpdate(${JSON.stringify(JSON.stringify(graph))})`);
+  await waitFor(`document.body.textContent.includes('Live -79.1 dBFS/Hz · Held -79.1 dBFS/Hz')`);
   // Verify the new audio modules against the same production bundle.
   await call('Emulation.setDeviceMetricsOverride', { width: 1760, height: 1100, deviceScaleFactor: 1, mobile: false });
   const audioPort = (id, label, direction, type = 'audio') => ({ id: `${id}_${label}_${direction === 'input' ? 'in' : 'out'}`, label, type, direction });
@@ -305,6 +349,7 @@ try {
   assert.deepEqual(errors, [], 'UI must have no runtime exceptions');
   console.log('PASS: module categories, RMS numeric precision, Value Display formats and precision, display restoration and clearing, Mux ports, Demux controls, EQ response and parameters');
   console.log('PASS: live PSD, hold/replace/clear, subplots, 1/2/3/4/8-column grid geometry and cursor, per-channel holds, channel selection, save/reload, input shrink/disconnect, low-rate range, dark/light rendering');
+  console.log('PASS: weighting switch, plot and cursor updates on distinct FFT grids, DC, raw hold and settings reload');
   console.log(`Screenshots: ${output}`);
 } finally {
   if (socket) socket.close();

@@ -4,19 +4,30 @@ export const WINDOWS = [
   { id: 'blackman', name: 'Blackman' }, { id: 'blackmanHarris', name: 'Blackman-Harris' },
   { id: 'flatTop', name: 'Flat Top' }, { id: 'rectangular', name: 'Rectangular' },
 ];
+export const WEIGHTINGS = [
+  { id: 'z', name: 'Z (Flat)' },
+  { id: 'a', name: 'A' },
+  { id: 'b', name: 'B' },
+  { id: 'c', name: 'C' },
+  { id: 'd', name: 'D' },
+  { id: 'k', name: 'K' },
+  { id: 'itu468', name: 'ITU-R 468' },
+] as const;
+export type FrequencyWeighting = typeof WEIGHTINGS[number]['id'];
+
 export interface SpectrumTrace {
   sr: number; fftSize: number; channel: number; window: string; averages: number;
   decibels: number[]; capturedAt: string;
 }
 export interface FrequencyAnalysisSettings {
   customName: string; fftSize: number; window: string; averages: number; channel: number;
-  freqMin: number; freqMax: number; scale: 'linear' | 'log';
+  freqMin: number; freqMax: number; scale: 'linear' | 'log'; weighting: FrequencyWeighting;
   dbMin: number; dbMax: number; held: SpectrumTrace | null;
   layout: 'single' | 'stacked'; plotsPerRow: number; selectedChannels: number[] | null; heldChannels: SpectrumTrace[];
 }
 export const FREQUENCY_DEFAULTS: FrequencyAnalysisSettings = {
   customName: '', fftSize: 2048, window: 'hann', averages: 8, channel: 0,
-  freqMin: 0, freqMax: 24000, scale: 'linear', dbMin: -140, dbMax: 0, held: null,
+  freqMin: 0, freqMax: 24000, scale: 'linear', weighting: 'z', dbMin: -140, dbMax: 0, held: null,
   layout: 'single', plotsPerRow: 1, selectedChannels: null, heldChannels: [],
 };
 const finite = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -41,6 +52,7 @@ export function readFrequencySettings(json?: string): FrequencyAnalysisSettings 
     s.freqMin = Math.max(0, Math.min(95999, finite(s.freqMin, 0)));
     s.freqMax = Math.max(s.freqMin + 1, Math.min(96000, finite(s.freqMax, 24000)));
     s.scale = s.scale === 'log' ? 'log' : 'linear';
+    s.weighting = WEIGHTINGS.find(w => w.id === s.weighting)?.id ?? FREQUENCY_DEFAULTS.weighting;
     s.dbMin = Math.max(-200, Math.min(19, finite(s.dbMin, -140)));
     s.dbMax = Math.max(s.dbMin + 1, Math.min(20, finite(s.dbMax, 0)));
     s.layout = s.layout === 'stacked' ? 'stacked' : 'single';

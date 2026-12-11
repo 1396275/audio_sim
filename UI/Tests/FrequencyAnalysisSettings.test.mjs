@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 
-const source = await readFile(new URL('../src/FrequencyAnalysisSettings.ts', import.meta.url), 'utf8');
-const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext } });
-const { FREQUENCY_DEFAULTS: defaults, readFrequencySettings: read, frequencyRange: range, visibleFrequencyChannels: visible } =
-  await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+async function loadTypeScript(filename) {
+  const source = await readFile(new URL(`../src/${filename}`, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext } });
+  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+}
+const { FREQUENCY_DEFAULTS: defaults, readFrequencySettings: read, frequencyRange: range, visibleFrequencyChannels: visible, WEIGHTINGS } =
+  await loadTypeScript('FrequencyAnalysisSettings.ts');
+const { weightingOffsets } = await loadTypeScript('FrequencyWeighting.ts');
 
 test('held spectrum survives a project round trip while live FFT and channel settings differ', () => {
   const held = { sr: 44100, fftSize: 1024, channel: 7, window: 'hamming', averages: 7,
@@ -66,4 +70,44 @@ test('all channels follows growth, none stays empty, and old settings retain sin
   assert.equal(read('{"plotsPerRow":"invalid"}').plotsPerRow, 1);
   assert.equal(read('{"layout":"unknown","heldChannels":[{}]}').layout, 'single');
   assert.deepEqual(read('{"heldChannels":[{}]}').heldChannels, []);
+});
+
+test('weighting round-trips with the project and defaults to flat for old or invalid settings', () => {
+  assert.equal(read('{}').weighting, 'z');
+  assert.equal(read('{"weighting":"invalid"}').weighting, 'z');
+  for (const { id } of WEIGHTINGS) {
+    assert.equal(read(JSON.stringify({ ...defaults, weighting: id })).weighting, id);
+  }
+});
+
+test('acoustic and ITU-R 468 gains match reference values at FFT bin frequencies', () => {
+  const referenceGains = {
+    a: [-19.1, 0, -2.5],
+    b: [-5.65, 0, -4.30],
+    c: [-0.3, 0, -4.4],
+    d: [-7.20, 0, 3.44],
+    itu468: [-19.8, 0, 8.1],
+  };
+  for (const [weighting, expected] of Object.entries(referenceGains)) {
+    const offsets = weightingOffsets(weighting, 25600, 256);
+    assert.equal(offsets[0], -Infinity);
+    for (const [index, bin] of [1, 10, 100].entries()) {
+      assert.ok(Math.abs(offsets[bin] - expected[index]) < 0.07,
+        `${weighting} at ${bin * 100} Hz yielded ${offsets[bin]} dB`);
+    }
+  }
+  assert.ok(Math.abs(weightingOffsets('itu468', 25600, 256)[63] - 12.2) < 0.07);
+});
+
+test('K weighting matches the 48 kHz reference with the same gain on other FFT grids', () => {
+  const reference = weightingOffsets('k', 48000, 512);
+  const highRate = weightingOffsets('k', 192000, 2048);
+  assert.equal(reference[0], -Infinity);
+  for (const [bin, expected] of [[1, -1.2839], [16, 2.0355], [64, 4.0295], [256, 4.0431]]) {
+    assert.ok(Math.abs(reference[bin] - expected) < 0.0002);
+    assert.equal(highRate[bin], reference[bin]);
+  }
+  assert.equal(highRate[1024], reference[256]);
+  const lowRate = weightingOffsets('k', 1000, 16384);
+  assert.ok(lowRate.subarray(1).every(Number.isFinite));
 });

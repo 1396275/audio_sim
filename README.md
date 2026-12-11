@@ -38,7 +38,7 @@ git log --oneline --decorate -10
 | Audio In Device | 3 | 音频设备输入 |
 | Audio Out Device | 4 | 音频设备输出 |
 | Audio Monitor | 6 | 单输入观察节点，根据实际输入通道叠加显示或分通道子图 |
-| Frequency Analysis | 29 | Welch 功率谱密度、窗函数 / FFT 长度、谱线保持、频率范围 |
+| Frequency Analysis | 29 | Welch 功率谱密度、频率计权、窗函数 / FFT 长度、谱线保持、频率范围 |
 | Source > Audio File | 26 | 加载多通道音频文件 |
 | Source > Waveform Generator | 26 | 正弦波、方波、三角波、锯齿波、白噪声 / 粉红噪声 |
 | Measurement & Analysis > RMS | 30 | 每通道 RMS、线性值和 dBFS，以及数值输出 |
@@ -97,8 +97,9 @@ Monitor 根据其输入连接的实际信号通道显示；它只有输入，不
 - **Window**：Hann、Hamming、Blackman、Blackman-Harris、Flat Top、Rectangular。
 - **FFT length**：256、512、1024、2048、4096、8192、16384；频率间隔为采样率 / FFT 长度，与仿真帧长独立。
 - **Welch averages**：2 / 4 / 8 / 16 段，50% 重叠；周期窗、保留直流，先平均线性功率，再转换为单边 PSD（dBFS/Hz，满刻度样本值为 1）。按采样率和窗能量归一化，DC 与 Nyquist 不加倍。PSD 峰值随窗和 FFT 长度变化，不等同于正弦幅度 dBFS。
+- **Weighting** 可选 Z (Flat)、A、B、C、D、K、ITU-R 468，默认使用 Z（平直计权）。实时谱、保持谱和悬停读数按各自的 FFT 频点应用同一计权，单位为 dBFS/Hz。工程保存计权选择和原始保持谱，暂停后仍可切换查看。K 使用 48 kHz 参考频响，24 kHz 以上沿用其高频增益。曲线依据见 [IEC 61672-1](https://webstore.iec.ch/en/publication/5708)、[IEC 60651](https://webstore.iec.ch/en/publication/17083)、[IEC 60537](https://webstore.iec.ch/en/publication/16531)、[ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770-5-202311-I)、[ITU-R BS.468](https://www.itu.int/rec/R-REC-BS.468-4-198607-I/en)。
 - **Single channel / Subplots**：单通道模式通过 Channel 选择观察通道；Subplots 为每个勾选通道显示独立频谱、悬停读数和保持谱。**Plots per row** 可设置每行 1–8 张图，默认 1 张；节点随列数变宽，保留清晰的坐标与读数，多行在节点内滚动。All channels 自动跟随实际输入通道数，也可逐通道勾选或点 None 取消全部。窗函数、FFT 长度、平均段数、频率范围和纵轴范围共用。布局、每行图数、通道选择和各通道保持谱随工程保存，支持撤销；旧工程默认仍用单通道模式。计算直接读取各通道原始浮点采样，不使用时域波形显示的抽样、包络或整数压缩数据。
-- **Hold spectrum / Replace held**：保存当前显示谱作为黄色虚线参考，绿色实时谱继续更新；Clear held 清除参考。保持谱保留原采样率、FFT 网格、窗和平均段数，连同查看设置一起随工程保存，支持撤销。
+- **Hold spectrum / Replace held** 保存当前谱线作为黄色虚线参考，绿色实时谱继续更新。Clear held 清除参考。保持谱保留原采样率、FFT 网格、窗和平均段数，连同查看设置一起随工程保存，支持撤销。
 - **From / To**：选择频率范围，上限自动限制在当前采样率的一半；可选择 Linear / Log，或使用 Full range、20 Hz–20 kHz 预设。对数坐标隐藏 DC。鼠标悬停读出频率及两条谱线的 PSD；齿轮设置可调整纵轴范围。
 
 分析调度约每秒 10 次，每轮最多更新 8 个所选通道，更多通道轮流刷新，例如 64 通道一轮约 0.8 秒。计算在原生消息线程执行，不在音频回调中计算 FFT；所有通道复用 FFT 计划和临时缓冲。每通道历史缓冲为 65536 个采样；启动时以及大 FFT 设置下，实际平均段数可能小于所选值，各子图显示实际 / 请求段数。样本不足一个完整 FFT 时等待采集；采样率或输入通道数改变后重新积累历史，断开或移除的通道不保留旧实时曲线。
