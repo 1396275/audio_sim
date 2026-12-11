@@ -31,7 +31,7 @@ git log --oneline --decorate -10
 
 ## 启动与使用
 
-双击 `Start-AudioSim.cmd`，运行 `Run/AudioSim.exe`。左侧按 Audio I/O、Sources、Channel Routing、Measurement & Analysis、Filters & EQ、Gain 分类；Amp 归入 Gain，其余第三方 DLL 保留独立插件分类。已有节点编号保持不变：
+双击 `Start-AudioSim.cmd`，会启动 `Run` 和 `build/windows-release/CAN-Graph` 中文件更新时间较新的 AudioSim。时间相同时优先启动 `Run/AudioSim.exe`。左侧的模块列表按功能分组，Amp 位于 Gain。
 
 | 节点 | 类型编号 | 用途 |
 | --- | --- | --- |
